@@ -13,12 +13,14 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  LayoutGrid,
+  List as ListIcon,
   Lock,
   ShieldCheck,
 } from 'lucide-react'
 import { ContextMenu, DropdownMenu } from 'radix-ui'
 import { useMemo, useState } from 'react'
-import { api, errorMessage, unwrap, type Entry } from '../api/client'
+import { API_URL, api, errorMessage, unwrap, type Entry } from '../api/client'
 import { EntryMenuItems } from '../components/EntryMenu'
 import { MountIcon } from '../components/Nav'
 import { openFile } from '../lib/actions'
@@ -30,6 +32,24 @@ import { IconButton, Spinner } from '../lib/ui'
 
 const toSplat = (p: string) => p.slice(1)
 
+type View = 'list' | 'grid'
+const VIEW_KEY = 'xzd.view'
+function loadView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list'
+  } catch {
+    return 'list'
+  }
+}
+
+const IMAGE_RE = /\.(jpe?g|png|gif|webp)$/i
+
+/** Server-made preview URL; the version makes the browser cache safe. */
+function thumbUrl(e: Entry, size: number) {
+  const q = new URLSearchParams({ path: e.path, size: String(size), v: e.version ?? '' })
+  return `${API_URL}/v1/fs/thumb?${q}`
+}
+
 export function FilesPage({ path }: { path: string }) {
   const navigate = useNavigate()
   const openDialog = useOpenDialog()
@@ -38,6 +58,15 @@ export function FilesPage({ path }: { path: string }) {
   const [selected, setSelected] = useState<string | null>(null)
   const upload = useUploadFiles()
   const [dragging, setDragging] = useState(0)
+  const [view, setViewState] = useState<View>(loadView)
+  const setView = (v: View) => {
+    setViewState(v)
+    try {
+      localStorage.setItem(VIEW_KEY, v)
+    } catch {
+      // private mode: the choice just isn't remembered
+    }
+  }
 
   const list = useQuery({
     queryKey: ['list', path],
@@ -97,6 +126,25 @@ export function FilesPage({ path }: { path: string }) {
         {!atRoot && <PolicyChip path={path} />}
         <div className="flex-1" />
         {!atRoot && (
+          <div className="flex rounded-md border border-line p-0.5" role="group" aria-label="View">
+            {(['list', 'grid'] as const).map((v) => (
+              <button
+                key={v}
+                aria-label={v === 'list' ? 'List view' : 'Grid view'}
+                aria-pressed={view === v}
+                title={v === 'list' ? 'List view' : 'Grid view'}
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  setView(v)
+                }}
+                className={`inline-flex size-7 items-center justify-center rounded text-muted hover:text-fg ${view === v ? 'bg-hover text-fg' : ''}`}
+              >
+                {v === 'list' ? <ListIcon className="size-4" /> : <LayoutGrid className="size-4" />}
+              </button>
+            ))}
+          </div>
+        )}
+        {!atRoot && (
           <IconButton label="New folder" onClick={(ev) => { ev.stopPropagation(); openDialog({ kind: 'mkdir', dir: path }) }}>
             <FolderPlus className="size-4" />
           </IconButton>
@@ -112,7 +160,21 @@ export function FilesPage({ path }: { path: string }) {
           <p className="rounded-lg border border-line p-6 text-sm text-danger">Couldn’t load this folder: {errorMessage(list.error)}</p>
         )}
         {list.data && entries.length === 0 && <Empty atRoot={atRoot} />}
-        {entries.length > 0 && (
+        {entries.length > 0 && view === 'grid' && !atRoot && (
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+            {entries.map((e) => (
+              <Tile
+                key={e.path}
+                entry={e}
+                selected={selected === e.path}
+                locked={locked}
+                onSelect={() => setSelected(e.path)}
+                onOpen={() => open(e)}
+              />
+            ))}
+          </ul>
+        )}
+        {entries.length > 0 && (view === 'list' || atRoot) && (
           <div className="overflow-hidden rounded-lg border border-line">
           <table className="w-full table-fixed border-collapse text-left text-sm">
             <thead className="bg-sunken text-xs text-muted">
@@ -284,6 +346,91 @@ function Row({
   )
 }
 
+/** Grid card: a preview for images (when it can be read), else the file icon. */
+function Tile({
+  entry: e,
+  selected,
+  locked,
+  onSelect,
+  onOpen,
+}: {
+  entry: Entry
+  selected: boolean
+  locked: boolean
+  onSelect: () => void
+  onOpen: () => void
+}) {
+  const [broken, setBroken] = useState(false)
+  const preview = !e.isDir && IMAGE_RE.test(e.name) && !(e.encrypted && locked) && !broken
+  return (
+    <ContextMenu.Root onOpenChange={(o) => o && onSelect()}>
+      <ContextMenu.Trigger asChild>
+        <li
+          className={`group relative flex cursor-default flex-col overflow-hidden rounded-lg border select-none ${
+            selected ? 'border-fg bg-selected' : 'border-line hover:bg-hover'
+          }`}
+          aria-selected={selected}
+          tabIndex={0}
+          onClick={(ev) => {
+            ev.stopPropagation()
+            onSelect()
+          }}
+          onDoubleClick={onOpen}
+          onKeyDown={(ev) => {
+            if (ev.key === 'Enter') onOpen()
+          }}
+        >
+          <div className="flex aspect-[4/3] items-center justify-center overflow-hidden border-b border-line bg-sunken">
+            {preview ? (
+              <img
+                src={thumbUrl(e, 256)}
+                srcSet={`${thumbUrl(e, 256)} 1x, ${thumbUrl(e, 512)} 2x`}
+                alt=""
+                loading="lazy"
+                draggable={false}
+                onError={() => setBroken(true)}
+                className="size-full object-cover"
+              />
+            ) : (
+              <EntryIcon entry={e} className="size-8" />
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 px-2.5 py-2 text-sm">
+            <span className="min-w-0 flex-1 truncate" title={e.name}>
+              {e.name}
+            </span>
+            {e.encrypted && (
+              <Lock className={`size-3.5 shrink-0 ${locked ? 'text-muted' : 'text-enc'}`} aria-label="Encrypted on the provider" />
+            )}
+          </div>
+          <DropdownMenu.Root onOpenChange={(o) => o && onSelect()}>
+            <DropdownMenu.Trigger asChild>
+              <button
+                aria-label={`Actions for ${e.name}`}
+                onClick={(ev) => ev.stopPropagation()}
+                onDoubleClick={(ev) => ev.stopPropagation()}
+                className="absolute top-1.5 right-1.5 rounded-md bg-surface/90 p-1 text-muted opacity-0 shadow-pop group-hover:opacity-100 hover:text-fg focus:opacity-100 data-[state=open]:opacity-100"
+              >
+                <EllipsisVertical className="size-4" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className={menuContentCls} align="end">
+                <EntryMenuItems entry={e} kind="dropdown" onOpen={onOpen} locked={locked} />
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        </li>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content className={menuContentCls}>
+          <EntryMenuItems entry={e} kind="context" onOpen={onOpen} locked={locked} />
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  )
+}
+
 const KINDS: [RegExp, typeof File][] = [
   [/\.(png|jpe?g|gif|webp|avif|heic|bmp|svg|tiff?)$/i, FileImage],
   [/\.(mp4|mkv|mov|webm|avi|m4v)$/i, FilePlay],
@@ -293,10 +440,9 @@ const KINDS: [RegExp, typeof File][] = [
   [/\.(txt|md|pdf|docx?|odt|rtf|csv)$/i, FileText],
 ]
 
-export function EntryIcon({ entry }: { entry: { name: string; isDir: boolean } }) {
-  if (entry.isDir) return <Folder className="size-4 shrink-0 text-muted" aria-hidden />
-  const Icon = KINDS.find(([re]) => re.test(entry.name))?.[1] ?? File
-  return <Icon className="size-4 shrink-0 text-muted" aria-hidden />
+export function EntryIcon({ entry, className = 'size-4' }: { entry: { name: string; isDir: boolean }; className?: string }) {
+  const Icon = entry.isDir ? Folder : (KINDS.find(([re]) => re.test(entry.name))?.[1] ?? File)
+  return <Icon className={`${className} shrink-0 text-muted`} aria-hidden />
 }
 
 function Empty({ atRoot }: { atRoot: boolean }) {

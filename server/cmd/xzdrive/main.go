@@ -74,6 +74,7 @@ func run(log *slog.Logger) error {
 		PublicURL:       env("XZD_PUBLIC_URL", "http://localhost:8080"),
 		CookieSecure:    env("XZD_COOKIE_SECURE", "true") != "false",
 		StagingDir:      env("XZD_STAGING_DIR", filepath.Join(dataDir, "staging")),
+		ThumbDir:        filepath.Join(dataDir, "thumbs"),
 		SetupToken:      os.Getenv("XZD_SETUP_TOKEN"),
 		TrustedIPHeader: os.Getenv("XZD_TRUSTED_IP_HEADER"),
 		Argon:           xzcrypt.DefaultArgon2,

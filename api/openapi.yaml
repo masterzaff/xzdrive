@@ -502,6 +502,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "423": { $ref: "#/components/responses/Error" }
+  /v1/fs/thumb:
+    get:
+      operationId: getThumbnail
+      summary: >-
+        JPEG preview of an image (jpg, png, gif, webp up to 64 MiB). Add the
+        file's version as v=... so the browser's cached copy (7 days) never goes
+        stale. Previews of encrypted files need the encryption unlocked and are
+        never cached on the server's disk.
+      parameters:
+        - $ref: "#/components/parameters/Path"
+        - { name: size, in: query, schema: { type: integer, enum: [128, 256, 512], default: 256 } }
+        - { name: v, in: query, description: Cache-busting file version; ignored by the server., schema: { type: string } }
+      responses:
+        "200":
+          description: The preview.
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
   /v1/fs/link:
     post:
       operationId: createLink

@@ -8,6 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -78,6 +81,7 @@ func startEnv(t *testing.T, dir string) *env {
 		SetupToken:     testToken,
 		Argon:          testArgon,
 		Version:        "test",
+		ThumbDir:       filepath.Join(dir, "thumbs"),
 	}, st, km, v)
 	if err != nil {
 		t.Fatal(err)
@@ -891,7 +895,7 @@ func TestSearch(t *testing.T) {
 	e.mount("disk", false)
 	e.upload("/disk/Reports/q3-report.pdf", []byte("pdf"), nil)
 	var res struct {
-		Results []vfs.SearchHit
+		Results             []vfs.SearchHit
 		Truncated, Indexing bool
 	}
 	e.expect(e.do("GET", "/v1/search?q=REPORT", nil, &res), 200)
@@ -899,4 +903,55 @@ func TestSearch(t *testing.T) {
 		t.Fatalf("search = %+v", res)
 	}
 	e.expect(e.do("GET", "/v1/search?q=", nil, nil), 400)
+}
+
+func TestThumbnails(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	img := image.NewNRGBA(image.Rect(0, 0, 600, 300))
+	var buf bytes.Buffer
+	png.Encode(&buf, img)
+	plain := e.upload("/disk/a.png", buf.Bytes(), nil)
+	enc := e.upload("/disk/b.png", buf.Bytes(), ptr(true))
+	e.upload("/disk/notes.txt", []byte("hi"), nil)
+
+	thumbOf := func(p string, size int) (*http.Response, image.Image) {
+		t.Helper()
+		resp := e.do("GET", fmt.Sprintf("/v1/fs/thumb?path=%s&size=%d", p, size), nil, nil)
+		if resp.StatusCode != 200 {
+			return resp, nil
+		}
+		im, err := jpeg.Decode(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, im
+	}
+	resp, im := thumbOf("/disk/a.png", 128)
+	if im == nil || im.Bounds().Dx() != 128 || im.Bounds().Dy() != 64 || resp.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("plain thumb: %d %v", resp.StatusCode, im)
+	}
+	if _, im := thumbOf("/disk/b.png", 256); im == nil || im.Bounds().Dx() != 256 {
+		t.Fatal("encrypted thumb")
+	}
+	if _, err := os.Stat(e.srv.thumbPath(plain.Path, plain.Version, 128)); err != nil {
+		t.Fatalf("plain thumb not cached: %v", err)
+	}
+	if _, err := os.Stat(e.srv.thumbPath(enc.Path, enc.Version, 256)); !os.IsNotExist(err) {
+		t.Fatalf("encrypted thumb cached on disk: %v", err)
+	}
+	if resp, _ := thumbOf("/disk/notes.txt", 128); resp.StatusCode != 415 {
+		t.Fatalf("text: %d", resp.StatusCode)
+	}
+	if resp, _ := thumbOf("/disk/a.png", 100); resp.StatusCode != 400 {
+		t.Fatalf("bad size: %d", resp.StatusCode)
+	}
+	e.expect(e.do("POST", "/v1/encryption/lock", nil, nil), 204)
+	if resp, _ := thumbOf("/disk/b.png", 512); resp.StatusCode != 423 {
+		t.Fatalf("locked: %d", resp.StatusCode)
+	}
+	if _, im := thumbOf("/disk/a.png", 128); im == nil {
+		t.Fatal("cached plain thumb unavailable while locked")
+	}
 }

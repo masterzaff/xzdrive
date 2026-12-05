@@ -26,6 +26,7 @@ import (
 	"xzdrive/internal/backend"
 	"xzdrive/internal/keys"
 	"xzdrive/internal/store"
+	"xzdrive/internal/thumb"
 	"xzdrive/internal/vfs"
 	"xzdrive/internal/xzcrypt"
 )
@@ -42,6 +43,8 @@ type Config struct {
 	LinkTTL      time.Duration
 	// StagingDir holds partial uploads. It needs room for the largest file.
 	StagingDir string
+	// ThumbDir caches previews of plain (unencrypted) images. Empty: no cache.
+	ThumbDir string
 	// ChunkMax caps one PATCH body or WebSocket frame (keep under proxy limits).
 	ChunkMax  int64
 	UploadTTL time.Duration
@@ -70,6 +73,7 @@ type Server struct {
 	linkKey []byte
 
 	connects connects
+	thumbSem chan struct{}
 	// googleEndpoint and createMountFn are swappable in tests.
 	googleEndpoint oauth2.Endpoint
 	createMountFn  func(context.Context, vfs.MountConfig) (*vfs.Mount, error)
@@ -112,6 +116,7 @@ func New(ctx context.Context, cfg Config, st *store.Store, km *keys.Manager, v *
 		limiter: newLimiter(10, 15*time.Minute),
 		linkKey: km.MACKey("download links"),
 
+		thumbSem:       make(chan struct{}, thumbConcurrency),
 		googleEndpoint: google.Endpoint,
 		createMountFn:  v.CreateMount,
 	}
@@ -161,6 +166,7 @@ func (s *Server) registerRoutes() {
 	auth("PUT /v1/fs/policy", s.setPolicy)
 	auth("POST /v1/fs/convert", s.convert)
 	auth("POST /v1/fs/link", s.createLink)
+	auth("GET /v1/fs/thumb", s.thumbnail)
 
 	auth("GET /v1/search", s.search)
 
@@ -300,6 +306,9 @@ func errStatus(err error) (int, string) {
 		return http.StatusLocked, "locked"
 	case errors.Is(err, errTooMany):
 		return http.StatusTooManyRequests, "too_many_requests"
+	}
+	if errors.Is(err, thumb.ErrUnsupported) {
+		return http.StatusUnsupportedMediaType, "bad_request"
 	}
 	var mbe *http.MaxBytesError
 	if errors.As(err, &mbe) || errors.Is(err, errTooLarge) {

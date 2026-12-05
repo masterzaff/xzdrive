@@ -417,6 +417,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/fs/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** JPEG preview of an image (jpg, png, gif, webp up to 64 MiB). Add the file's version as v=... so the browser's cached copy (7 days) never goes stale. Previews of encrypted files need the encryption unlocked and are never cached on the server's disk. */
+        get: operations["getThumbnail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/fs/link": {
         parameters: {
             query?: never;
@@ -1426,6 +1443,35 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            423: components["responses"]["Error"];
+        };
+    };
+    getThumbnail: {
+        parameters: {
+            query: {
+                path: components["parameters"]["Path"];
+                size?: 128 | 256 | 512;
+                /** @description Cache-busting file version; ignored by the server. */
+                v?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            415: components["responses"]["Error"];
             423: components["responses"]["Error"];
         };
     };

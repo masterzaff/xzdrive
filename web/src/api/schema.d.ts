@@ -301,9 +301,65 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a file or a folder tree. */
+        /** Move a file or folder tree to its mount's trash (restorable for 30 days), or delete it for good with permanent. */
         post: operations["deletePath"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trashed items across all mounts, newest first. */
+        get: operations["listTrash"];
+        put?: never;
+        post?: never;
+        /** Delete every trashed item for good (items on unavailable mounts are kept). */
+        delete: operations["emptyTrash"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/trash/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put an item back where it was. */
+        post: operations["restoreTrash"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/trash/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete one trashed item for good. */
+        delete: operations["purgeTrash"];
         options?: never;
         head?: never;
         patch?: never;
@@ -458,6 +514,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        TrashItem: {
+            id: string;
+            /** @description Where the item was. */
+            path: string;
+            name: string;
+            isDir: boolean;
+            /**
+             * Format: int64
+             * @description Plaintext size; -1 for folders.
+             */
+            size: number;
+            encrypted: boolean;
+            /** Format: date-time */
+            deletedAt: string;
+            /** @description False while the item's mount can't be reached. */
+            available: boolean;
+        };
         GoogleClient: {
             configured: boolean;
             clientId?: string;
@@ -1110,9 +1183,108 @@ export interface operations {
             content: {
                 "application/json": {
                     path: string;
+                    /** @default false */
+                    permanent?: boolean;
                 };
             };
         };
+        responses: {
+            /** @description Moved to the trash. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashItem"];
+                };
+            };
+            /** @description Deleted for good. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listTrash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashItem"][];
+                };
+            };
+        };
+    };
+    emptyTrash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        purged: number;
+                    };
+                };
+            };
+        };
+    };
+    restoreTrash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Restored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entry"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    purgeTrash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Deleted. */
             204: {

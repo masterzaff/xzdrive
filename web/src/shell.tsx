@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
-import { Outlet } from '@tanstack/react-router'
-import { Lock, LockOpen, LogOut } from 'lucide-react'
+import { Link, Outlet } from '@tanstack/react-router'
+import { Lock, LockOpen, LogOut, Trash } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useState } from 'react'
 import { Toaster } from 'sonner'
@@ -98,6 +98,14 @@ function TopBar({ locked }: { locked: boolean }) {
         {locked ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
         {locked ? 'Locked' : 'Unlocked'}
       </span>
+      <Link
+        to="/trash"
+        aria-label="Trash"
+        title="Trash"
+        className="mr-1 inline-flex size-8 items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg data-[status=active]:bg-hover data-[status=active]:text-fg"
+      >
+        <Trash className="size-4" />
+      </Link>
       <NewMenu />
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>

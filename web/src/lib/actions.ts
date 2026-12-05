@@ -45,13 +45,6 @@ export function useMove() {
   )
 }
 
-export function useDelete() {
-  return useAction(
-    async (path: string) => unwrap(await api.POST('/v1/fs/delete', { body: { path } })),
-    (path) => `Deleted “${baseName(path)}”`,
-  )
-}
-
 export function useConvert() {
   return useAction(
     async (v: { path: string; encrypt: boolean }) => unwrap(await api.POST('/v1/fs/convert', { body: v })),

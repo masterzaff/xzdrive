@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS file_cache (
 	sha256     TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (mount_id, path)
 );
+CREATE TABLE IF NOT EXISTS trash (
+	id         TEXT PRIMARY KEY,            -- also the folder name under the mount's trash dir
+	mount_id   INTEGER NOT NULL REFERENCES mounts(id) ON DELETE CASCADE,
+	orig_path  TEXT NOT NULL,               -- relative to the mount root
+	is_dir     INTEGER NOT NULL,
+	size       INTEGER NOT NULL,            -- plaintext size; -1 for folders
+	encrypted  INTEGER NOT NULL,
+	deleted_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
 	token_hash BLOB PRIMARY KEY,           -- sha256 of the cookie value
 	created_at INTEGER NOT NULL,

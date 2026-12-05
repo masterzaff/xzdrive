@@ -1,6 +1,7 @@
 import { createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router'
 import { FilesPage } from './routes/files'
 import { GoogleCallbackPage } from './routes/oauth'
+import { TrashPage } from './routes/trash'
 import { Shell } from './shell'
 
 const rootRoute = createRootRoute({ component: Shell })
@@ -34,7 +35,13 @@ const googleCallbackRoute = createRoute({
   },
 })
 
-const routeTree = rootRoute.addChildren([indexRoute, filesRoute, googleCallbackRoute])
+const trashRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'trash',
+  component: TrashPage,
+})
+
+const routeTree = rootRoute.addChildren([indexRoute, filesRoute, trashRoute, googleCallbackRoute])
 
 export const router = createRouter({ routeTree })
 

@@ -173,8 +173,71 @@ func (s *Server) mkdir(w http.ResponseWriter, r *http.Request) {
 	s.pathOp(w, r, func(p string) error { return s.vfs.Mkdir(r.Context(), p) })
 }
 
+// deletePath moves to the trash, or deletes for good with permanent.
 func (s *Server) deletePath(w http.ResponseWriter, r *http.Request) {
-	s.pathOp(w, r, func(p string) error { return s.vfs.Delete(r.Context(), p) })
+	var req struct {
+		Path      string `json:"path"`
+		Permanent bool   `json:"permanent"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if req.Path == "" {
+		s.fail(w, r, badRequest("missing path"))
+		return
+	}
+	if req.Permanent {
+		if err := s.vfs.Delete(r.Context(), req.Path); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	t, err := s.vfs.Trash(r.Context(), req.Path)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+// --- trash ---
+
+func (s *Server) listTrash(w http.ResponseWriter, r *http.Request) {
+	ts, err := s.vfs.ListTrash(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ts)
+}
+
+func (s *Server) restoreTrash(w http.ResponseWriter, r *http.Request) {
+	e, err := s.vfs.RestoreTrash(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+func (s *Server) purgeTrash(w http.ResponseWriter, r *http.Request) {
+	if err := s.vfs.PurgeTrash(r.Context(), r.PathValue("id")); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) emptyTrash(w http.ResponseWriter, r *http.Request) {
+	n, err := s.vfs.EmptyTrash(r.Context(), time.Time{})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"purged": n})
 }
 
 func (s *Server) move(w http.ResponseWriter, r *http.Request) {

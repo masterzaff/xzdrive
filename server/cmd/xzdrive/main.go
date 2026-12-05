@@ -40,6 +40,9 @@ import (
 
 var version = "dev"
 
+// trashRetention is how long deleted items stay restorable.
+const trashRetention = 30 * 24 * time.Hour
+
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log); err != nil {
@@ -126,6 +129,11 @@ func run(log *slog.Logger) error {
 			case <-t.C:
 				if err := st.PruneSessions(ctx); err != nil {
 					log.Warn("pruning sessions", "err", err)
+				}
+				if n, err := v.EmptyTrash(ctx, time.Now().Add(-trashRetention)); err != nil {
+					log.Warn("emptying old trash", "purged", n, "err", err)
+				} else if n > 0 {
+					log.Info("emptied old trash", "purged", n)
 				}
 			}
 		}

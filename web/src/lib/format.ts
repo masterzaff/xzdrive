@@ -25,6 +25,7 @@ export function crumbs(path: string): { name: string; path: string }[] {
 
 /** Router pathname "/files/a%20b/c" → virtual path "/a b/c". */
 export function currentDir(pathname: string): string {
+  if (!/^\/files(\/|$)/.test(pathname)) return '/' // e.g. /trash: not inside a drive
   const rest = pathname.replace(/^\/files\/?/, '')
   return '/' + rest.split('/').filter(Boolean).map(decodeURIComponent).join('/')
 }

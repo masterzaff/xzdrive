@@ -293,7 +293,7 @@ const KINDS: [RegExp, typeof File][] = [
   [/\.(txt|md|pdf|docx?|odt|rtf|csv)$/i, FileText],
 ]
 
-function EntryIcon({ entry }: { entry: Entry }) {
+export function EntryIcon({ entry }: { entry: { name: string; isDir: boolean } }) {
   if (entry.isDir) return <Folder className="size-4 shrink-0 text-muted" aria-hidden />
   const Icon = KINDS.find(([re]) => re.test(entry.name))?.[1] ?? File
   return <Icon className="size-4 shrink-0 text-muted" aria-hidden />

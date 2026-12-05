@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import type { Entry, Mount } from '../api/client'
-import { parentOf, useCreateMount, useDelete, useDeleteMount, useMkdir, useMove } from '../lib/actions'
+import { parentOf, useCreateMount, useDeleteMount, useMkdir, useMove } from '../lib/actions'
 import { DialogContext, type DialogRequest } from '../lib/dialogs'
 import { googleRedirectUri, useConnectGoogle, useGoogleClient } from '../lib/google'
 import { Field } from '../lib/ui'
@@ -17,7 +17,6 @@ export function DialogHost({ children }: { children: ReactNode }) {
       {children}
       {req?.kind === 'mkdir' && <NewFolderDialog dir={req.dir} onClose={close} />}
       {req?.kind === 'rename' && <RenameDialog entry={req.entry} onClose={close} />}
-      {req?.kind === 'delete' && <DeleteDialog entry={req.entry} onClose={close} />}
       {req?.kind === 'addDrive' && <AddDriveDialog onClose={close} />}
       {req?.kind === 'detach' && <DetachDialog mount={req.mount} onClose={close} />}
       {req?.kind === 'replace' && <ReplaceDialog {...req} onClose={close} />}
@@ -80,25 +79,6 @@ function RenameDialog({ entry, onClose }: { entry: Entry; onClose: () => void })
         }}
       />
     </FormDialog>
-  )
-}
-
-function DeleteDialog({ entry, onClose }: { entry: Entry; onClose: () => void }) {
-  const del = useDelete()
-  return (
-    <ConfirmDialog
-      open
-      onOpenChange={onClose}
-      title={`Delete “${entry.name}”?`}
-      description={
-        entry.isDir
-          ? 'The folder and everything in it are deleted from the provider. There’s no trash yet, so this can’t be undone.'
-          : 'The file is deleted from the provider. There’s no trash yet, so this can’t be undone.'
-      }
-      confirmLabel="Delete"
-      busy={del.isPending}
-      onConfirm={() => del.mutate(entry.path, { onSuccess: onClose })}
-    />
   )
 }
 

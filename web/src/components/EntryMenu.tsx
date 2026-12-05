@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import type { Entry } from '../api/client'
 import { openFile, useConvert, useSetPolicy } from '../lib/actions'
 import { useOpenDialog } from '../lib/dialogs'
+import { useMoveToTrash } from '../lib/trash'
 import { menuContentCls, menuItemCls as itemCls, menuSepCls } from '../lib/styles'
 
 
@@ -37,6 +38,7 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
 }) {
   const M = partsFor(kind)
   const open = useOpenDialog()
+  const trash = useMoveToTrash()
   const convert = useConvert()
   const setPolicy = useSetPolicy()
   const isMountRoot = entry.path.split('/').length === 2
@@ -84,8 +86,8 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
               </M.Portal>
             </M.Sub>
             {sep}
-            <Item M={M} icon={<Trash />} danger onSelect={() => open({ kind: 'delete', entry })}>
-              Delete
+            <Item M={M} icon={<Trash />} danger onSelect={() => trash.mutate(entry.path)}>
+              Move to trash
             </Item>
           </>
         )}
@@ -115,8 +117,8 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
         {entry.encrypted ? 'Decrypt (store as plain)' : 'Encrypt'}
       </Item>
       {sep}
-      <Item M={M} icon={<Trash />} danger onSelect={() => open({ kind: 'delete', entry })}>
-        Delete
+      <Item M={M} icon={<Trash />} danger onSelect={() => trash.mutate(entry.path)}>
+        Move to trash
       </Item>
     </>
   )

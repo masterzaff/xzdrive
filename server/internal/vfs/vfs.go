@@ -13,6 +13,7 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -129,6 +130,9 @@ func (v *VFS) resolve(p string) (*Mount, string, error) {
 	}
 	if m.Err != nil {
 		return nil, "", fmt.Errorf("vfs: mount %q is unavailable: %w", name, m.Err)
+	}
+	if inTrash(rel) {
+		return nil, "", fmt.Errorf("%w: %s", ErrNotFound, p)
 	}
 	return m, rel, nil
 }
@@ -410,6 +414,9 @@ func (v *VFS) List(ctx context.Context, dir string) ([]Entry, error) {
 	bes, err := m.B.List(ctx, rel)
 	if err != nil {
 		return nil, err
+	}
+	if rel == "" {
+		bes = slices.DeleteFunc(bes, func(e backend.Entry) bool { return e.Path == TrashDir })
 	}
 	var files, dirs []string
 	for _, e := range bes {

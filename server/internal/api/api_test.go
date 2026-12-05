@@ -444,7 +444,7 @@ func TestFilesUploadDownloadConvert(t *testing.T) {
 	e.expect(e.do("POST", "/v1/fs/move", map[string]string{"from": "/disk/photos/a.bin", "to": "/disk/docs/b.bin"}, nil), 204)
 	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/photos/a.bin", nil, nil), 404)
 	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/docs/b.bin", nil, nil), 200)
-	e.expect(e.do("POST", "/v1/fs/delete", map[string]string{"path": "/disk/docs"}, nil), 204)
+	e.expect(e.do("POST", "/v1/fs/delete", map[string]any{"path": "/disk/docs", "permanent": true}, nil), 204)
 	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/docs", nil, nil), 404)
 	e.expect(e.do("GET", "/v1/fs/list?path=/disk/../etc", nil, nil), 400)
 }
@@ -806,5 +806,81 @@ func TestGoogleConnect(t *testing.T) {
 	json.Unmarshal([]byte(o["token"]), &tok)
 	if o["client_id"] != "cid" || o["client_secret"] != "csecret" || o["scope"] != "drive" || tok.RefreshToken != "rt" {
 		t.Fatalf("options = %v", o)
+	}
+}
+
+func TestTrash(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	e.expect(e.do("POST", "/v1/fs/mkdir", map[string]string{"path": "/disk/box"}, nil), 204)
+	e.expect(e.do("PUT", "/v1/fs/policy", map[string]any{"path": "/disk/box", "encrypt": true}, nil), 204)
+	e.upload("/disk/box/a.txt", []byte("secret"), nil)
+	e.upload("/disk/top.txt", []byte("hello"), nil)
+
+	var box, top vfs.TrashItem
+	e.expect(e.do("POST", "/v1/fs/delete", map[string]string{"path": "/disk/box"}, &box), 200)
+	if box.Path != "/disk/box" || !box.IsDir || box.ID == "" || !box.Available {
+		t.Fatalf("trashed = %+v", box)
+	}
+	var list struct{ Entries []vfs.Entry }
+	e.expect(e.do("GET", "/v1/fs/list?path=/disk", nil, &list), 200)
+	if len(list.Entries) != 1 || list.Entries[0].Name != "top.txt" {
+		t.Fatalf("list = %+v", list)
+	}
+	e.expect(e.do("GET", "/v1/fs/list?path=/disk/"+vfs.TrashDir, nil, nil), 404)
+	e.expect(e.do("POST", "/v1/fs/mkdir", map[string]string{"path": "/disk/" + vfs.TrashDir + "/x"}, nil), 404)
+
+	e.expect(e.do("POST", "/v1/fs/delete", map[string]string{"path": "/disk/top.txt"}, &top), 200)
+	if top.Size != 5 || top.Encrypted || top.IsDir {
+		t.Fatalf("trashed = %+v", top)
+	}
+	var items []vfs.TrashItem
+	e.expect(e.do("GET", "/v1/trash", nil, &items), 200)
+	if len(items) != 2 || items[0].ID != top.ID {
+		t.Fatalf("trash = %+v", items)
+	}
+
+	// Restoring onto an occupied path is a conflict.
+	e.upload("/disk/top.txt", []byte("new"), nil)
+	e.expect(e.do("POST", "/v1/trash/"+top.ID+"/restore", nil, nil), 409)
+
+	// A restored folder gets its contents and policy back.
+	var ent vfs.Entry
+	e.expect(e.do("POST", "/v1/trash/"+box.ID+"/restore", nil, &ent), 200)
+	if ent.Path != "/disk/box" || !ent.IsDir {
+		t.Fatalf("restored = %+v", ent)
+	}
+	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/box/a.txt", nil, &ent), 200)
+	if !ent.Encrypted {
+		t.Fatal("restored file lost its encryption")
+	}
+	var pol map[string]any
+	e.expect(e.do("GET", "/v1/fs/policy?path=/disk/box", nil, &pol), 200)
+	if pol["encrypt"] != true || pol["source"] != "folder" {
+		t.Fatalf("policy = %v", pol)
+	}
+	if _, err := os.Stat(filepath.Join(e.dataDir, vfs.TrashDir, box.ID)); !os.IsNotExist(err) {
+		t.Fatalf("restored item's trash folder left behind: %v", err)
+	}
+	e.expect(e.do("POST", "/v1/trash/"+box.ID+"/restore", nil, nil), 404)
+
+	// Purge one, then empty the rest.
+	e.expect(e.do("POST", "/v1/fs/delete", map[string]string{"path": "/disk/box"}, &box), 200)
+	e.expect(e.do("DELETE", "/v1/trash/"+box.ID, nil, nil), 204)
+	if _, err := os.Stat(filepath.Join(e.dataDir, vfs.TrashDir, box.ID)); !os.IsNotExist(err) {
+		t.Fatalf("purged item still on disk: %v", err)
+	}
+	if n, err := e.srv.vfs.EmptyTrash(e.ctx, time.Now().Add(-time.Hour)); err != nil || n != 0 {
+		t.Fatalf("emptying old items: %d, %v", n, err)
+	}
+	var purged struct{ Purged int }
+	e.expect(e.do("DELETE", "/v1/trash", nil, &purged), 200)
+	if purged.Purged != 1 {
+		t.Fatalf("purged = %d", purged.Purged)
+	}
+	e.expect(e.do("GET", "/v1/trash", nil, &items), 200)
+	if len(items) != 0 {
+		t.Fatalf("trash after emptying = %+v", items)
 	}
 }

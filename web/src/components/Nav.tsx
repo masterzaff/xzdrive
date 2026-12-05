@@ -1,8 +1,9 @@
 import { useNavigate, useLocation } from '@tanstack/react-router'
-import { Check, ChevronsUpDown, Cloud, FolderPlus, HardDrive, Layers, Plus, Server, ShieldCheck, Unplug } from 'lucide-react'
+import { Check, ChevronsUpDown, Cloud, FileUp, FolderPlus, HardDrive, Layers, Plus, Server, ShieldCheck, Unplug } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
+import { useRef } from 'react'
 import { useMountEncryptDefault } from '../lib/actions'
-import { useOpenDialog } from '../lib/dialogs'
+import { useOpenDialog, useUploadFiles } from '../lib/dialogs'
 import { currentDir } from '../lib/format'
 import { useMounts } from '../lib/hooks'
 import { menuContentCls, menuItemCls, menuLabelCls, menuSepCls } from '../lib/styles'
@@ -84,8 +85,24 @@ export function DriveSwitcher() {
 
 export function NewMenu() {
   const open = useOpenDialog()
+  const upload = useUploadFiles()
+  const input = useRef<HTMLInputElement>(null)
   const dir = currentDir(useLocation().pathname)
   return (
+    <>
+    {/* Kept in the DOM: some browsers ignore click() on a detached file input. */}
+    <input
+      ref={input}
+      type="file"
+      multiple
+      hidden
+      data-testid="upload-input"
+      onChange={(e) => {
+        const files = Array.from(e.target.files ?? [])
+        e.target.value = ''
+        if (files.length) upload(dir, files)
+      }}
+    />
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         <button className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-sm font-medium text-accent-fg hover:opacity-85">
@@ -99,6 +116,10 @@ export function NewMenu() {
             <FolderPlus className="size-4 text-muted" aria-hidden />
             New folder
           </DropdownMenu.Item>
+          <DropdownMenu.Item className={menuItemCls} disabled={dir === '/'} onSelect={() => input.current?.click()}>
+            <FileUp className="size-4 text-muted" aria-hidden />
+            Upload files
+          </DropdownMenu.Item>
           <DropdownMenu.Separator className={menuSepCls} />
           <DropdownMenu.Item className={menuItemCls} onSelect={() => open({ kind: 'addDrive' })}>
             <HardDrive className="size-4 text-muted" aria-hidden />
@@ -107,5 +128,6 @@ export function NewMenu() {
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+    </>
   )
 }

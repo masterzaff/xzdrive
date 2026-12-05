@@ -22,7 +22,7 @@ import { api, errorMessage, unwrap, type Entry } from '../api/client'
 import { EntryMenuItems } from '../components/EntryMenu'
 import { MountIcon } from '../components/Nav'
 import { openFile } from '../lib/actions'
-import { useOpenDialog } from '../lib/dialogs'
+import { useOpenDialog, useUploadFiles } from '../lib/dialogs'
 import { crumbs, formatDate, formatSize } from '../lib/format'
 import { useMounts, useStatus } from '../lib/hooks'
 import { menuContentCls } from '../lib/styles'
@@ -36,6 +36,8 @@ export function FilesPage({ path }: { path: string }) {
   const locked = useStatus().data?.encryption !== 'unlocked'
   const mounts = useMounts()
   const [selected, setSelected] = useState<string | null>(null)
+  const upload = useUploadFiles()
+  const [dragging, setDragging] = useState(0)
 
   const list = useQuery({
     queryKey: ['list', path],
@@ -57,7 +59,35 @@ export function FilesPage({ path }: { path: string }) {
   const mountType = (name: string) => mounts.data?.find((m) => m.name === name)?.type ?? 'local'
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto" onClick={() => setSelected(null)}>
+    <div
+      className="relative min-h-0 flex-1 overflow-y-auto"
+      onClick={() => setSelected(null)}
+      onDragEnter={(ev) => {
+        if (atRoot || !ev.dataTransfer.types.includes('Files')) return
+        ev.preventDefault()
+        setDragging((n) => n + 1)
+      }}
+      onDragLeave={() => setDragging((n) => Math.max(0, n - 1))}
+      onDragOver={(ev) => {
+        if (!atRoot && ev.dataTransfer.types.includes('Files')) ev.preventDefault()
+      }}
+      onDrop={(ev) => {
+        if (atRoot) return
+        ev.preventDefault()
+        setDragging(0)
+        // Folders show up as zero-size entries without a type; skip them.
+        const files = Array.from(ev.dataTransfer.items)
+          .filter((i) => i.kind === 'file' && !(i.webkitGetAsEntry?.()?.isDirectory ?? false))
+          .map((i) => i.getAsFile())
+          .filter((f): f is File => !!f)
+        if (files.length) upload(path, files)
+      }}
+    >
+      {dragging > 0 && (
+        <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-fg bg-surface/80 text-sm font-medium backdrop-blur-sm">
+          Drop to upload to {path.slice(path.lastIndexOf('/') + 1)}
+        </div>
+      )}
       <div className="mx-auto max-w-6xl px-4 pt-6 pb-10 sm:px-6">
       <Breadcrumbs path={path} />
       <div className="mt-2 mb-6 flex flex-wrap items-center gap-3">
@@ -282,7 +312,7 @@ function Empty({ atRoot }: { atRoot: boolean }) {
           </button>
         </>
       ) : (
-        <p>This folder is empty.</p>
+        <p>This folder is empty. Drop files here or use New → Upload files.</p>
       )}
     </div>
   )

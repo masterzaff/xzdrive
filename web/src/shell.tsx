@@ -7,6 +7,7 @@ import { Toaster } from 'sonner'
 import { API_URL, api, errorMessage, unwrap } from './api/client'
 import { DialogHost } from './components/Dialogs'
 import { DriveSwitcher, NewMenu } from './components/Nav'
+import { UploadPanel } from './components/UploadPanel'
 import { useInvalidateStatus, useStatus } from './lib/hooks'
 import { menuContentCls, menuItemCls, menuSepCls } from './lib/styles'
 import { Button, Spinner } from './lib/ui'
@@ -53,6 +54,7 @@ export function Shell() {
             <Outlet />
           </main>
         </div>
+        <UploadPanel />
       </DialogHost>
     )
   }

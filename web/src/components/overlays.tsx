@@ -119,3 +119,44 @@ export function ConfirmDialog({
     </AlertDialog.Root>
   )
 }
+
+/** Two-way choice (e.g. replace vs skip) with an implicit cancel on Escape. */
+export function ChoiceDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  primaryLabel,
+  onPrimary,
+  secondaryLabel,
+  onSecondary,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: string
+  description: ReactNode
+  primaryLabel: string
+  onPrimary: () => void
+  secondaryLabel: string
+  onSecondary: () => void
+}) {
+  return (
+    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className={overlayCls} />
+        <AlertDialog.Content className={contentCls}>
+          <AlertDialog.Title className="text-lg font-semibold tracking-tight">{title}</AlertDialog.Title>
+          <AlertDialog.Description asChild>
+            <div className="mt-2 text-sm text-muted">{description}</div>
+          </AlertDialog.Description>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button variant="plain" onClick={onSecondary}>
+              {secondaryLabel}
+            </Button>
+            <Button onClick={onPrimary}>{primaryLabel}</Button>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  )
+}

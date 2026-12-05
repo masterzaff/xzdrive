@@ -1,14 +1,8 @@
-import { Outlet, createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router'
+import { createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router'
 import { FilesPage } from './routes/files'
+import { Shell } from './shell'
 
-const rootRoute = createRootRoute({
-  component: () => (
-    <div className="min-h-dvh bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
-      <header className="border-b border-neutral-200 px-4 py-3 font-semibold dark:border-neutral-800">xzdrive</header>
-      <Outlet />
-    </div>
-  ),
-})
+const rootRoute = createRootRoute({ component: Shell })
 
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,

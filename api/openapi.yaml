@@ -200,6 +200,91 @@ paths:
         "204": { description: Detached. }
         "404": { $ref: "#/components/responses/Error" }
 
+  /v1/google/client:
+    get:
+      operationId: getGoogleClient
+      summary: Whether a Google OAuth client is configured (the secret is never returned).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GoogleClient" }
+    put:
+      operationId: setGoogleClient
+      summary: Save the owner's Google Cloud OAuth client (type "Web application").
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientId, clientSecret]
+              properties:
+                clientId: { type: string }
+                clientSecret: { type: string }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GoogleClient" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/google/connect:
+    post:
+      operationId: startGoogleConnect
+      summary: >-
+        Start connecting a Google Drive. Send the browser to authUrl; Google
+        redirects to redirectUri with state and code, which go to
+        /v1/google/connect/finish. Pending connects expire after 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, redirectUri]
+              properties:
+                name: { type: string, description: New mount name. }
+                root: { type: string, description: "Folder path inside My Drive; empty = all of My Drive." }
+                encryptDefault: { type: boolean }
+                redirectUri:
+                  type: string
+                  description: Must be on an allowed web app origin and registered on the OAuth client.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authUrl]
+                properties:
+                  authUrl: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/google/connect/finish:
+    post:
+      operationId: finishGoogleConnect
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [state, code]
+              properties:
+                state: { type: string }
+                code: { type: string }
+      responses:
+        "201":
+          description: The drive is connected as a new mount.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Mount" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
   /v1/fs/list:
     get:
       operationId: listDir
@@ -496,6 +581,12 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    GoogleClient:
+      type: object
+      required: [configured]
+      properties:
+        configured: { type: boolean }
+        clientId: { type: string }
     Error:
       type: object
       required: [code, message]

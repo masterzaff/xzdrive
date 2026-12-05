@@ -1,5 +1,6 @@
 import { createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router'
 import { FilesPage } from './routes/files'
+import { GoogleCallbackPage } from './routes/oauth'
 import { Shell } from './shell'
 
 const rootRoute = createRootRoute({ component: Shell })
@@ -22,7 +23,18 @@ const filesRoute = createRoute({
   },
 })
 
-const routeTree = rootRoute.addChildren([indexRoute, filesRoute])
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+
+const googleCallbackRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'oauth/google',
+  validateSearch: (s: Record<string, unknown>) => ({ state: str(s.state), code: str(s.code), error: str(s.error) }),
+  component: function GoogleCallback() {
+    return <GoogleCallbackPage {...googleCallbackRoute.useSearch()} />
+  },
+})
+
+const routeTree = rootRoute.addChildren([indexRoute, filesRoute, googleCallbackRoute])
 
 export const router = createRouter({ routeTree })
 

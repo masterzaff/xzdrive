@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import type { Entry, Mount } from '../api/client'
 import { parentOf, useCreateMount, useDelete, useDeleteMount, useMkdir, useMove } from '../lib/actions'
 import { DialogContext, type DialogRequest } from '../lib/dialogs'
+import { googleRedirectUri, useConnectGoogle, useGoogleClient } from '../lib/google'
 import { Field } from '../lib/ui'
 import { enqueue } from '../lib/uploads'
 import { ChoiceDialog, ConfirmDialog, FormDialog } from './overlays'
@@ -145,7 +147,7 @@ function ReplaceDialog({ dir, files, conflicts, onClose }: { dir: string; files:
   )
 }
 
-type DriveType = 'local' | 'webdav'
+type DriveType = 'local' | 'webdav' | 'drive'
 
 function AddDriveDialog({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({
@@ -157,9 +159,15 @@ function AddDriveDialog({ onClose }: { onClose: () => void }) {
     pass: '',
     vendor: 'other',
     encryptDefault: false,
+    clientId: '',
+    clientSecret: '',
+    editClient: false,
   })
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }))
   const create = useCreateMount()
+  const connect = useConnectGoogle()
+  const google = useGoogleClient(f.type === 'drive')
+  const needClient = f.type === 'drive' && (f.editClient || google.data?.configured === false)
 
   const problem = !/^[A-Za-z0-9._-]{1,64}$/.test(f.name)
     ? 'Name: letters, digits, “.”, “_” or “-”.'
@@ -167,9 +175,22 @@ function AddDriveDialog({ onClose }: { onClose: () => void }) {
       ? 'Enter the WebDAV URL.'
       : f.type === 'local' && !f.root.startsWith('/')
         ? 'Enter an absolute folder path on the server.'
-        : null
+        : f.type === 'drive' && !google.data
+          ? 'Checking Google setup…'
+          : needClient && (!f.clientId.trim() || !f.clientSecret.trim())
+            ? 'Enter the OAuth client ID and secret.'
+            : null
 
   const submit = () => {
+    if (f.type === 'drive') {
+      connect.mutate({
+        name: f.name,
+        root: f.root,
+        encryptDefault: f.encryptDefault,
+        client: needClient ? { clientId: f.clientId, clientSecret: f.clientSecret } : undefined,
+      })
+      return
+    }
     const options: Record<string, string> =
       f.type === 'webdav' ? { url: f.url, vendor: f.vendor, ...(f.user && { user: f.user }), ...(f.pass && { pass: f.pass }) } : {}
     create.mutate(
@@ -185,8 +206,8 @@ function AddDriveDialog({ onClose }: { onClose: () => void }) {
       onOpenChange={onClose}
       title="Add a drive"
       description="Attach storage. Existing files stay as they are."
-      submitLabel="Add drive"
-      busy={create.isPending}
+      submitLabel={f.type === 'drive' ? 'Continue to Google' : 'Add drive'}
+      busy={create.isPending || connect.isPending}
       disabled={!!problem}
       onSubmit={submit}
     >
@@ -195,11 +216,11 @@ function AddDriveDialog({ onClose }: { onClose: () => void }) {
         <span className="mb-1 block font-medium">Type</span>
         <select className={selectCls} value={f.type} onChange={(e) => set('type', e.target.value as DriveType)}>
           <option value="webdav">WebDAV</option>
+          <option value="drive">Google Drive</option>
           <option value="local">Folder on the server</option>
-          <option disabled>Google Drive (coming soon)</option>
         </select>
       </label>
-      {f.type === 'webdav' ? (
+      {f.type === 'webdav' && (
         <>
           <Field label="URL" placeholder="https://dav.example.com/remote.php/dav/files/me" value={f.url} onChange={(e) => set('url', e.target.value)} />
           <label className="block text-sm">
@@ -218,7 +239,35 @@ function AddDriveDialog({ onClose }: { onClose: () => void }) {
           </div>
           <Field label="Folder (optional)" hint="Only show this folder of the server." value={f.root} onChange={(e) => set('root', e.target.value)} />
         </>
-      ) : (
+      )}
+      {f.type === 'drive' && (
+        <>
+          <Field
+            label="Folder (optional)"
+            placeholder="Backups/xzdrive"
+            hint="A folder in My Drive. Empty shows all of My Drive."
+            value={f.root}
+            onChange={(e) => set('root', e.target.value)}
+          />
+          {needClient ? (
+            <GoogleClientFields
+              clientId={f.clientId}
+              clientSecret={f.clientSecret}
+              onChange={(k, v) => set(k, v)}
+            />
+          ) : (
+            google.data && (
+              <p className="text-xs text-muted">
+                Using OAuth client <span className="font-mono">{google.data.clientId?.slice(0, 16)}…</span>{' '}
+                <button type="button" className="underline hover:text-fg" onClick={() => set('editClient', true)}>
+                  Change
+                </button>
+              </p>
+            )
+          )}
+        </>
+      )}
+      {f.type === 'local' && (
         <Field label="Folder path" placeholder="/srv/storage" value={f.root} onChange={(e) => set('root', e.target.value)} />
       )}
       <label className="flex items-start gap-2 text-sm">
@@ -230,6 +279,53 @@ function AddDriveDialog({ onClose }: { onClose: () => void }) {
       </label>
       {problem && (f.name || f.url || f.root) && <p className="text-sm text-muted">{problem}</p>}
     </FormDialog>
+  )
+}
+
+/** One-time setup: the owner's own Google Cloud OAuth client. */
+function GoogleClientFields({
+  clientId,
+  clientSecret,
+  onChange,
+}: {
+  clientId: string
+  clientSecret: string
+  onChange: (k: 'clientId' | 'clientSecret', v: string) => void
+}) {
+  const redirect = googleRedirectUri()
+  return (
+    <div className="space-y-3 rounded-lg border border-line p-3">
+      <div className="text-sm font-medium">Google OAuth client (once per server)</div>
+      <ol className="list-decimal space-y-1 pl-4 text-xs text-muted">
+        <li>
+          In Google Cloud Console, enable the Google Drive API and create an OAuth client of type{' '}
+          <span className="text-fg">Web application</span>.
+        </li>
+        <li>
+          Add this authorized redirect URI:
+          <button
+            type="button"
+            className="mt-1 block w-full truncate rounded-md bg-hover px-2 py-1 text-left font-mono text-fg"
+            title="Copy"
+            onClick={() => void navigator.clipboard?.writeText(redirect).then(() => toast.success('Copied'))}
+          >
+            {redirect}
+          </button>
+        </li>
+        <li>
+          Set the consent screen’s publishing status to <span className="text-fg">In production</span>. In
+          Testing, Google expires the sign-in after 7 days.
+        </li>
+      </ol>
+      <Field label="Client ID" autoComplete="off" value={clientId} onChange={(e) => onChange('clientId', e.target.value)} />
+      <Field
+        label="Client secret"
+        type="password"
+        autoComplete="new-password"
+        value={clientSecret}
+        onChange={(e) => onChange('clientSecret', e.target.value)}
+      />
+    </div>
   )
 }
 

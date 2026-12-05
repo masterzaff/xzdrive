@@ -149,16 +149,24 @@ type sealedConfig struct {
 
 func configAAD(id int64) string { return fmt.Sprintf("mount-config:%d", id) }
 
-// CreateMount validates, connects and saves a new mount.
-func (v *VFS) CreateMount(ctx context.Context, mc MountConfig) (*Mount, error) {
-	if !mountNameRE.MatchString(mc.Name) {
-		return nil, ErrBadMountName
+// CheckMountName reports whether name is valid and not taken.
+func (v *VFS) CheckMountName(name string) error {
+	if !mountNameRE.MatchString(name) {
+		return ErrBadMountName
 	}
 	v.mu.RLock()
-	_, exists := v.mounts[mc.Name]
+	_, exists := v.mounts[name]
 	v.mu.RUnlock()
 	if exists {
-		return nil, ErrMountExists
+		return ErrMountExists
+	}
+	return nil
+}
+
+// CreateMount validates, connects and saves a new mount.
+func (v *VFS) CreateMount(ctx context.Context, mc MountConfig) (*Mount, error) {
+	if err := v.CheckMountName(mc.Name); err != nil {
+		return nil, err
 	}
 	b, err := v.newBackend(ctx, mc.Name, mc.Type, mc.Root, mc.Options)
 	if err != nil {

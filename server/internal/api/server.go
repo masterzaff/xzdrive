@@ -20,6 +20,9 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
+
 	"xzdrive/internal/backend"
 	"xzdrive/internal/keys"
 	"xzdrive/internal/store"
@@ -66,6 +69,11 @@ type Server struct {
 	uploads *uploads
 	linkKey []byte
 
+	connects connects
+	// googleEndpoint and createMountFn are swappable in tests.
+	googleEndpoint oauth2.Endpoint
+	createMountFn  func(context.Context, vfs.MountConfig) (*vfs.Mount, error)
+
 	setupMu sync.Mutex
 }
 
@@ -103,6 +111,9 @@ func New(ctx context.Context, cfg Config, st *store.Store, km *keys.Manager, v *
 		mux:     http.NewServeMux(),
 		limiter: newLimiter(10, 15*time.Minute),
 		linkKey: km.MACKey("download links"),
+
+		googleEndpoint: google.Endpoint,
+		createMountFn:  v.CreateMount,
 	}
 	var err error
 	if s.uploads, err = newUploads(ctx, s); err != nil {
@@ -135,6 +146,11 @@ func (s *Server) registerRoutes() {
 	auth("POST /v1/mounts", s.createMount)
 	auth("PATCH /v1/mounts/{name}", s.updateMount)
 	auth("DELETE /v1/mounts/{name}", s.deleteMount)
+
+	auth("GET /v1/google/client", s.getGoogleClient)
+	auth("PUT /v1/google/client", s.setGoogleClient)
+	auth("POST /v1/google/connect", s.startGoogleConnect)
+	auth("POST /v1/google/connect/finish", s.finishGoogleConnect)
 
 	auth("GET /v1/fs/list", s.listDir)
 	auth("GET /v1/fs/stat", s.stat)

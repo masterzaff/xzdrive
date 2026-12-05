@@ -176,6 +176,57 @@ export interface paths {
         patch: operations["updateMount"];
         trace?: never;
     };
+    "/v1/google/client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether a Google OAuth client is configured (the secret is never returned). */
+        get: operations["getGoogleClient"];
+        /** Save the owner's Google Cloud OAuth client (type "Web application"). */
+        put: operations["setGoogleClient"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/google/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start connecting a Google Drive. Send the browser to authUrl; Google redirects to redirectUri with state and code, which go to /v1/google/connect/finish. Pending connects expire after 15 minutes. */
+        post: operations["startGoogleConnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/google/connect/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["finishGoogleConnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/fs/list": {
         parameters: {
             query?: never;
@@ -407,6 +458,10 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        GoogleClient: {
+            configured: boolean;
+            clientId?: string;
+        };
         Error: {
             /** @enum {string} */
             code: "bad_request" | "unauthorized" | "not_found" | "conflict" | "changed" | "locked" | "not_set_up" | "already_set_up" | "too_many_requests" | "internal";
@@ -831,6 +886,119 @@ export interface operations {
                 };
             };
             404: components["responses"]["Error"];
+        };
+    };
+    getGoogleClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleClient"];
+                };
+            };
+        };
+    };
+    setGoogleClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    clientId: string;
+                    clientSecret: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleClient"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    startGoogleConnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description New mount name. */
+                    name: string;
+                    /** @description Folder path inside My Drive; empty = all of My Drive. */
+                    root?: string;
+                    encryptDefault?: boolean;
+                    /** @description Must be on an allowed web app origin and registered on the OAuth client. */
+                    redirectUri: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        authUrl: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    finishGoogleConnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    state: string;
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The drive is connected as a new mount. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mount"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     listDir: {

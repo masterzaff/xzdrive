@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"golang.org/x/oauth2"
 	"gopkg.in/yaml.v3"
 
 	"xzdrive/internal/keys"
@@ -695,5 +698,113 @@ func TestPasswordHash(t *testing.T) {
 	bad[0], bad[1], bad[2] = 0, 0, 0
 	if checkPassword("hunter2hunter2", bad) || checkPassword("x", h[:10]) {
 		t.Fatal("accepted a malformed hash")
+	}
+}
+
+func TestGoogleConnect(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+
+	// Fake Google token endpoint: checks the PKCE verifier against the
+	// challenge from the auth URL.
+	var challenge string
+	tokSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		id, secret, _ := r.BasicAuth()
+		if id == "" {
+			id, secret = r.Form.Get("client_id"), r.Form.Get("client_secret")
+		}
+		sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case id != "cid" || secret != "csecret":
+			w.WriteHeader(401)
+			io.WriteString(w, `{"error":"invalid_client"}`)
+		case base64.RawURLEncoding.EncodeToString(sum[:]) != challenge,
+			r.Form.Get("redirect_uri") != testOrigin+"/oauth/google":
+			w.WriteHeader(400)
+			io.WriteString(w, `{"error":"invalid_grant","error_description":"verifier or redirect mismatch"}`)
+		case r.Form.Get("code") == "good":
+			io.WriteString(w, `{"access_token":"at","refresh_token":"rt","token_type":"Bearer","expires_in":3600}`)
+		case r.Form.Get("code") == "norefresh":
+			io.WriteString(w, `{"access_token":"at","token_type":"Bearer","expires_in":3600}`)
+		default:
+			w.WriteHeader(400)
+			io.WriteString(w, `{"error":"invalid_grant","error_description":"Bad Request"}`)
+		}
+	}))
+	defer tokSrv.Close()
+	e.srv.googleEndpoint = oauth2.Endpoint{AuthURL: "https://accounts.example.test/auth", TokenURL: tokSrv.URL}
+	var created []vfs.MountConfig
+	e.srv.createMountFn = func(_ context.Context, mc vfs.MountConfig) (*vfs.Mount, error) {
+		created = append(created, mc)
+		return &vfs.Mount{Name: mc.Name, Type: mc.Type, Root: mc.Root, EncryptDefault: mc.EncryptDefault}, nil
+	}
+
+	var gc googleClientJSON
+	e.expect(e.do("GET", "/v1/google/client", nil, &gc), 200)
+	if gc.Configured {
+		t.Fatal("client configured on a fresh server")
+	}
+	start := func(name string) (int, string) {
+		var out struct{ AuthURL string }
+		resp := e.do("POST", "/v1/google/connect", map[string]any{
+			"name": name, "root": "/Backups/", "encryptDefault": true, "redirectUri": testOrigin + "/oauth/google",
+		}, &out)
+		return resp.StatusCode, out.AuthURL
+	}
+	if code, _ := start("gdrive"); code != 400 {
+		t.Fatalf("connect without a client: %d", code)
+	}
+	e.expect(e.do("PUT", "/v1/google/client", map[string]string{"clientId": "cid"}, nil), 400)
+	e.expect(e.do("PUT", "/v1/google/client", map[string]string{"clientId": " cid ", "clientSecret": "csecret"}, &gc), 200)
+	e.expect(e.do("GET", "/v1/google/client", nil, &gc), 200)
+	if !gc.Configured || gc.ClientID != "cid" {
+		t.Fatalf("client = %+v", gc)
+	}
+
+	e.expect(e.do("POST", "/v1/google/connect", map[string]any{
+		"name": "gdrive", "redirectUri": "https://evil.example/oauth/google",
+	}, nil), 400)
+	if code, _ := start("bad/name"); code != 400 {
+		t.Fatalf("bad name: %d", code)
+	}
+
+	connect := func() string {
+		code, raw := start("gdrive")
+		if code != 200 {
+			t.Fatalf("connect: %d", code)
+		}
+		u, _ := url.Parse(raw)
+		q := u.Query()
+		if q.Get("access_type") != "offline" || q.Get("prompt") != "consent" || q.Get("code_challenge_method") != "S256" ||
+			q.Get("client_id") != "cid" || q.Get("redirect_uri") != testOrigin+"/oauth/google" || q.Get("state") == "" {
+			t.Fatalf("auth URL = %s", raw)
+		}
+		challenge = q.Get("code_challenge")
+		return q.Get("state")
+	}
+	finish := func(state, code string) *http.Response {
+		return e.do("POST", "/v1/google/connect/finish", map[string]string{"state": state, "code": code}, nil)
+	}
+
+	e.expect(finish("nope", "good"), 400)
+	state := connect()
+	e.expect(finish(state, "bad"), 400)
+	e.expect(finish(state, "good"), 400) // a state is single-use
+	e.expect(finish(connect(), "norefresh"), 400)
+
+	state = connect()
+	var m mountJSON
+	resp := e.do("POST", "/v1/google/connect/finish", map[string]string{"state": state, "code": "good"}, &m)
+	e.expect(resp, 201)
+	if m.Name != "gdrive" || m.Type != "drive" || m.Root != "Backups" || !m.EncryptDefault || len(created) != 1 {
+		t.Fatalf("mount = %+v, created = %d", m, len(created))
+	}
+	o := created[0].Options
+	var tok oauth2.Token
+	json.Unmarshal([]byte(o["token"]), &tok)
+	if o["client_id"] != "cid" || o["client_secret"] != "csecret" || o["scope"] != "drive" || tok.RefreshToken != "rt" {
+		t.Fatalf("options = %v", o)
 	}
 }

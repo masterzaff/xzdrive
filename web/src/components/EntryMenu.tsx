@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { Entry } from '../api/client'
 import { openFile, useConvert, useSetPolicy } from '../lib/actions'
 import { useOpenDialog } from '../lib/dialogs'
-import { menuContentCls, menuItemCls as itemCls } from '../lib/styles'
+import { menuContentCls, menuItemCls as itemCls, menuSepCls } from '../lib/styles'
 
 
 // Radix ships the same part names for dropdown and context menus, so one
@@ -40,7 +40,7 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
   const convert = useConvert()
   const setPolicy = useSetPolicy()
   const isMountRoot = entry.path.split('/').length === 2
-  const sep = <M.Separator className="my-2 h-px bg-line" />
+  const sep = <M.Separator className={menuSepCls} />
 
   if (entry.isDir) {
     const policy = entry.encryptPolicy ?? null

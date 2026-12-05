@@ -20,7 +20,7 @@ import { ContextMenu, DropdownMenu } from 'radix-ui'
 import { useMemo, useState } from 'react'
 import { api, errorMessage, unwrap, type Entry } from '../api/client'
 import { EntryMenuItems } from '../components/EntryMenu'
-import { MountIcon } from '../components/Sidebar'
+import { MountIcon } from '../components/Nav'
 import { openFile } from '../lib/actions'
 import { useOpenDialog } from '../lib/dialogs'
 import { crumbs, formatDate, formatSize } from '../lib/format'
@@ -57,34 +57,39 @@ export function FilesPage({ path }: { path: string }) {
   const mountType = (name: string) => mounts.data?.find((m) => m.name === name)?.type ?? 'local'
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 px-4 pt-4 pb-2 md:px-6">
-        <Breadcrumbs path={path} />
+    <div className="min-h-0 flex-1 overflow-y-auto" onClick={() => setSelected(null)}>
+      <div className="mx-auto max-w-6xl px-4 pt-6 pb-10 sm:px-6">
+      <Breadcrumbs path={path} />
+      <div className="mt-2 mb-6 flex flex-wrap items-center gap-3">
+        <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight">
+          {atRoot ? 'All drives' : path.slice(path.lastIndexOf('/') + 1)}
+        </h1>
+        {!atRoot && <PolicyChip path={path} />}
+        <div className="flex-1" />
         {!atRoot && (
-          <IconButton label="New folder" className="md:hidden" onClick={() => openDialog({ kind: 'mkdir', dir: path })}>
-            <FolderPlus className="size-5" />
+          <IconButton label="New folder" onClick={(ev) => { ev.stopPropagation(); openDialog({ kind: 'mkdir', dir: path }) }}>
+            <FolderPlus className="size-4" />
           </IconButton>
         )}
       </div>
-      {!atRoot && <PolicyChip path={path} />}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4 md:px-4" onClick={() => setSelected(null)}>
         {list.isPending && (
-          <div className="flex justify-center p-10 text-muted">
+          <div className="flex justify-center rounded-lg border border-line p-10 text-muted">
             <Spinner className="size-6" />
           </div>
         )}
         {list.isError && (
-          <p className="p-6 text-danger">Couldn’t load this folder: {errorMessage(list.error)}</p>
+          <p className="rounded-lg border border-line p-6 text-sm text-danger">Couldn’t load this folder: {errorMessage(list.error)}</p>
         )}
         {list.data && entries.length === 0 && <Empty atRoot={atRoot} />}
         {entries.length > 0 && (
-          <table className="w-full table-fixed border-separate border-spacing-0 text-left text-sm">
-            <thead className="sticky top-0 z-10 bg-surface text-muted">
+          <div className="overflow-hidden rounded-lg border border-line">
+          <table className="w-full table-fixed border-collapse text-left text-sm">
+            <thead className="bg-sunken text-xs text-muted">
               <tr>
-                <th className="border-b border-line px-3 py-2 font-medium">Name</th>
-                <th className="hidden w-48 border-b border-line px-3 py-2 font-medium sm:table-cell">Modified</th>
-                <th className="w-24 border-b border-line px-3 py-2 font-medium">Size</th>
+                <th className="h-9 border-b border-line px-4 font-medium">Name</th>
+                <th className="hidden w-44 border-b border-line px-3 font-medium sm:table-cell">Modified</th>
+                <th className="w-24 border-b border-line px-3 text-right font-medium">Size</th>
                 <th className="w-12 border-b border-line" aria-label="Actions" />
               </tr>
             </thead>
@@ -93,7 +98,7 @@ export function FilesPage({ path }: { path: string }) {
                 <Row
                   key={e.path}
                   entry={e}
-                  icon={atRoot ? <MountIcon type={mountType(e.name)} className="size-5 text-muted" /> : <EntryIcon entry={e} />}
+                  icon={atRoot ? <MountIcon type={mountType(e.name)} className="size-4 shrink-0 text-muted" /> : <EntryIcon entry={e} />}
                   selected={selected === e.path}
                   locked={locked}
                   onSelect={() => setSelected(e.path)}
@@ -102,6 +107,7 @@ export function FilesPage({ path }: { path: string }) {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </div>
@@ -110,22 +116,19 @@ export function FilesPage({ path }: { path: string }) {
 
 function Breadcrumbs({ path }: { path: string }) {
   const parts = crumbs(path)
+  if (!parts.length) return <div className="h-5" />
   return (
-    <nav aria-label="Folder path" className="flex min-w-0 flex-1 items-center gap-1 text-xl">
-      <Link
-        to="/files/$"
-        params={{ _splat: '' }}
-        className={`shrink-0 rounded-full px-3 py-1 hover:bg-hover ${parts.length ? 'text-muted' : ''}`}
-      >
+    <nav aria-label="Folder path" className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted">
+      <Link to="/files/$" params={{ _splat: '' }} className="hover:text-fg">
         All drives
       </Link>
       {parts.map((c, i) => (
         <span key={c.path} className="flex min-w-0 items-center gap-1">
-          <ChevronRight className="size-5 shrink-0 text-muted" aria-hidden />
+          <ChevronRight className="size-3.5 shrink-0" aria-hidden />
           <Link
             to="/files/$"
             params={{ _splat: toSplat(c.path) }}
-            className={`truncate rounded-full px-3 py-1 hover:bg-hover ${i < parts.length - 1 ? 'text-muted' : ''}`}
+            className={`truncate hover:text-fg ${i === parts.length - 1 ? 'text-fg' : ''}`}
           >
             {c.name}
           </Link>
@@ -141,7 +144,7 @@ function PolicyChip({ path }: { path: string }) {
     queryKey: ['policy', path],
     queryFn: async () => unwrap(await api.GET('/v1/fs/policy', { params: { query: { path } } })),
   })
-  if (!policy.data) return <div className="h-7" />
+  if (!policy.data) return null
   const { encrypt, source, from } = policy.data
   const why =
     source === 'folder'
@@ -152,16 +155,16 @@ function PolicyChip({ path }: { path: string }) {
         ? 'drive default'
         : 'default'
   return (
-    <div className="px-4 pb-2 md:px-6">
-      <span
-        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs ${
-          encrypt ? 'bg-enc-soft text-enc' : 'bg-sunken text-muted'
-        }`}
-      >
-        {encrypt ? <ShieldCheck className="size-3.5" /> : <File className="size-3.5" />}
-        New uploads here are {encrypt ? 'encrypted' : 'stored plain'} · {why}
-      </span>
-    </div>
+    <span
+      title={`New uploads here are ${encrypt ? 'encrypted' : 'stored plain'} (${why})`}
+      className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium ${
+        encrypt ? 'border-transparent bg-enc-soft text-enc' : 'border-line text-muted'
+      }`}
+    >
+      {encrypt ? <ShieldCheck className="size-3.5" /> : <File className="size-3.5" />}
+      {encrypt ? 'Encrypts uploads' : 'Plain uploads'}
+      <span className="font-normal opacity-70">· {why}</span>
+    </span>
   )
 }
 
@@ -180,7 +183,7 @@ function Row({
   onSelect: () => void
   onOpen: () => void
 }) {
-  const cell = 'border-b border-line px-3 py-2'
+  const cell = 'h-11 border-b border-line px-3 group-last:border-b-0'
   const bg = selected ? 'bg-selected' : 'hover:bg-hover'
   return (
     <ContextMenu.Root onOpenChange={(o) => o && onSelect()}>
@@ -198,7 +201,7 @@ function Row({
             if (ev.key === 'Enter') onOpen()
           }}
         >
-          <td className={`${cell} rounded-l-lg`}>
+          <td className={`${cell} pl-4`}>
             <span className="flex min-w-0 items-center gap-3">
               {icon}
               <span className="truncate">{e.name}</span>
@@ -210,8 +213,8 @@ function Row({
               )}
               {e.isDir && e.encryptPolicy != null && (
                 <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${
-                    e.encryptPolicy ? 'bg-enc-soft text-enc' : 'bg-sunken text-muted'
+                  className={`shrink-0 rounded-full border px-2 text-xs leading-5 ${
+                    e.encryptPolicy ? 'border-transparent bg-enc-soft text-enc' : 'border-line text-muted'
                   }`}
                 >
                   {e.encryptPolicy ? 'encrypts uploads' : 'plain uploads'}
@@ -219,16 +222,16 @@ function Row({
               )}
             </span>
           </td>
-          <td className={`${cell} hidden text-muted sm:table-cell`}>{formatDate(e.modTime)}</td>
-          <td className={`${cell} text-muted tabular-nums`}>{e.isDir ? '—' : formatSize(e.size)}</td>
-          <td className={`${cell} rounded-r-lg text-right`}>
+          <td className={`${cell} hidden font-mono text-xs text-muted sm:table-cell`}>{formatDate(e.modTime)}</td>
+          <td className={`${cell} text-right font-mono text-xs text-muted`}>{e.isDir ? '—' : formatSize(e.size)}</td>
+          <td className={`${cell} text-right`}>
             <DropdownMenu.Root onOpenChange={(o) => o && onSelect()}>
               <DropdownMenu.Trigger asChild>
                 <button
                   aria-label={`Actions for ${e.name}`}
                   onClick={(ev) => ev.stopPropagation()}
                   onDoubleClick={(ev) => ev.stopPropagation()}
-                  className="rounded-full p-1.5 text-muted opacity-0 group-hover:opacity-100 hover:bg-hover focus:opacity-100 data-[state=open]:opacity-100"
+                  className="rounded-md p-1.5 text-muted opacity-0 group-hover:opacity-100 hover:bg-hover focus:opacity-100 data-[state=open]:opacity-100"
                 >
                   <EllipsisVertical className="size-4" />
                 </button>
@@ -261,20 +264,20 @@ const KINDS: [RegExp, typeof File][] = [
 ]
 
 function EntryIcon({ entry }: { entry: Entry }) {
-  if (entry.isDir) return <Folder className="size-5 shrink-0 fill-current text-muted" aria-hidden />
+  if (entry.isDir) return <Folder className="size-4 shrink-0 text-muted" aria-hidden />
   const Icon = KINDS.find(([re]) => re.test(entry.name))?.[1] ?? File
-  return <Icon className="size-5 shrink-0 text-accent" aria-hidden />
+  return <Icon className="size-4 shrink-0 text-muted" aria-hidden />
 }
 
 function Empty({ atRoot }: { atRoot: boolean }) {
   const open = useOpenDialog()
   return (
-    <div className="flex flex-col items-center gap-3 p-16 text-center text-muted">
-      <FolderOpen className="size-12" aria-hidden />
+    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-line p-16 text-center text-sm text-muted">
+      <FolderOpen className="size-8" aria-hidden />
       {atRoot ? (
         <>
           <p>No drives yet.</p>
-          <button className="text-accent hover:underline" onClick={() => open({ kind: 'addDrive' })}>
+          <button className="font-medium text-fg underline-offset-4 hover:underline" onClick={() => open({ kind: 'addDrive' })}>
             Add a drive
           </button>
         </>

@@ -1,14 +1,14 @@
 import { useMutation } from '@tanstack/react-query'
 import { Outlet } from '@tanstack/react-router'
-import { Lock, LockOpen, LogOut, UserRound } from 'lucide-react'
+import { Lock, LockOpen, LogOut } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useState } from 'react'
 import { Toaster } from 'sonner'
 import { API_URL, api, errorMessage, unwrap } from './api/client'
 import { DialogHost } from './components/Dialogs'
-import { Sidebar } from './components/Sidebar'
+import { DriveSwitcher, NewMenu } from './components/Nav'
 import { useInvalidateStatus, useStatus } from './lib/hooks'
-import { menuContentCls, menuItemCls } from './lib/styles'
+import { menuContentCls, menuItemCls, menuSepCls } from './lib/styles'
 import { Button, Spinner } from './lib/ui'
 import { LoginPage, RecoveryKitPage, SetupPage, UnlockBanner } from './routes/auth'
 
@@ -48,13 +48,10 @@ export function Shell() {
       <DialogHost>
         <div className="flex h-dvh flex-col">
           <TopBar locked={locked} />
-          <div className="flex min-h-0 flex-1">
-            <Sidebar />
-            <main className="mr-0 mb-0 flex min-w-0 flex-1 flex-col overflow-hidden bg-surface md:mr-4 md:mb-4 md:rounded-2xl">
-              {status.data.encryption === 'locked' && <UnlockBanner />}
-              <Outlet />
-            </main>
-          </div>
+          {status.data.encryption === 'locked' && <UnlockBanner />}
+          <main className="flex min-h-0 flex-1 flex-col">
+            <Outlet />
+          </main>
         </div>
       </DialogHost>
     )
@@ -62,7 +59,7 @@ export function Shell() {
   return (
     <div className="min-h-dvh bg-bg text-fg">
       {body}
-      <Toaster theme="system" position="bottom-left" richColors closeButton />
+      <Toaster theme="system" position="bottom-right" />
     </div>
   )
 }
@@ -78,31 +75,34 @@ function TopBar({ locked }: { locked: boolean }) {
     onSuccess: invalidate,
   })
   return (
-    <header className="flex h-16 shrink-0 items-center gap-3 px-4">
-      <div className="flex w-60 items-center gap-2 pl-2 text-xl font-medium tracking-tight">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-accent text-sm font-bold text-accent-fg">
+    <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-3 sm:px-4">
+      <div className="flex shrink-0 items-center gap-2 pr-1 font-semibold tracking-tight">
+        <span className="flex size-6 items-center justify-center rounded-md bg-accent font-mono text-[11px] font-bold text-accent-fg">
           xz
         </span>
-        xzdrive
+        <span className="hidden sm:inline">xzdrive</span>
       </div>
+      <svg viewBox="0 0 24 24" className="size-5 shrink-0 text-line" aria-hidden>
+        <path d="M16.88 3.549L7.12 20.451" stroke="currentColor" strokeWidth="1.5" />
+      </svg>
+      <DriveSwitcher />
       <div className="flex-1" />
       <span
-        className={`hidden items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium sm:flex ${
-          locked ? 'bg-warn-soft' : 'bg-enc-soft text-enc'
+        className={`mr-2 hidden items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium sm:flex ${
+          locked ? 'border-warn-line bg-warn-soft' : 'border-transparent bg-enc-soft text-enc'
         }`}
         title={locked ? 'Encrypted files are unavailable until you unlock' : 'Encrypted files are available'}
       >
-        {locked ? <Lock className="size-3.5" /> : <LockOpen className="size-3.5" />}
+        {locked ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
         {locked ? 'Locked' : 'Unlocked'}
       </span>
+      <NewMenu />
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <button
             aria-label="Account"
-            className="flex size-10 items-center justify-center rounded-full bg-accent-soft text-fg hover:opacity-80"
-          >
-            <UserRound className="size-5" />
-          </button>
+            className="ml-2 size-8 rounded-full bg-gradient-to-br from-neutral-400 via-neutral-600 to-neutral-900 ring-1 ring-line hover:opacity-85 dark:from-neutral-200 dark:via-neutral-500 dark:to-neutral-800"
+          />
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content className={menuContentCls} align="end" sideOffset={6}>
@@ -110,7 +110,7 @@ function TopBar({ locked }: { locked: boolean }) {
               <Lock className="size-4 text-muted" aria-hidden />
               Lock encryption
             </DropdownMenu.Item>
-            <DropdownMenu.Separator className="my-2 h-px bg-line" />
+            <DropdownMenu.Separator className={menuSepCls} />
             <DropdownMenu.Item className={menuItemCls} onSelect={() => logout.mutate()}>
               <LogOut className="size-4 text-muted" aria-hidden />
               Sign out

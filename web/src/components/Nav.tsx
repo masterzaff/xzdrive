@@ -1,0 +1,111 @@
+import { useNavigate, useLocation } from '@tanstack/react-router'
+import { Check, ChevronsUpDown, Cloud, FolderPlus, HardDrive, Layers, Plus, Server, ShieldCheck, Unplug } from 'lucide-react'
+import { DropdownMenu } from 'radix-ui'
+import { useMountEncryptDefault } from '../lib/actions'
+import { useOpenDialog } from '../lib/dialogs'
+import { currentDir } from '../lib/format'
+import { useMounts } from '../lib/hooks'
+import { menuContentCls, menuItemCls, menuLabelCls, menuSepCls } from '../lib/styles'
+
+export function MountIcon({ type, className = 'size-4' }: { type: string; className?: string }) {
+  if (type === 'drive') return <Cloud className={className} aria-hidden />
+  if (type === 'webdav') return <Server className={className} aria-hidden />
+  return <HardDrive className={className} aria-hidden />
+}
+
+/** Project-switcher style picker: which drive you're in, plus its settings. */
+export function DriveSwitcher() {
+  const navigate = useNavigate()
+  const open = useOpenDialog()
+  const mounts = useMounts()
+  const setDefault = useMountEncryptDefault()
+  const dir = currentDir(useLocation().pathname)
+  const activeName = dir.split('/')[1] ?? ''
+  const active = mounts.data?.find((m) => m.name === activeName)
+  const go = (name: string) => navigate({ to: '/files/$', params: { _splat: name } })
+
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button className="flex h-8 min-w-0 items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-hover">
+          {active ? <MountIcon type={active.type} className="size-4 text-muted" /> : <Layers className="size-4 text-muted" aria-hidden />}
+          <span className="truncate">{active?.name ?? 'All drives'}</span>
+          {active?.encryptDefault && <ShieldCheck className="size-3.5 shrink-0 text-enc" aria-label="Encrypts new uploads" />}
+          {active && !active.available && <span className="size-1.5 shrink-0 rounded-full bg-danger" aria-label="Unavailable" />}
+          <ChevronsUpDown className="size-3.5 shrink-0 text-muted" aria-hidden />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className={`${menuContentCls} w-64`} align="start" sideOffset={6}>
+          <DropdownMenu.Label className={menuLabelCls}>Drives</DropdownMenu.Label>
+          <DropdownMenu.Item className={menuItemCls} onSelect={() => go('')}>
+            <Layers className="size-4 text-muted" aria-hidden />
+            <span className="flex-1">All drives</span>
+            {!active && <Check className="size-4" aria-hidden />}
+          </DropdownMenu.Item>
+          {mounts.data?.map((m) => (
+            <DropdownMenu.Item key={m.name} className={menuItemCls} onSelect={() => go(m.name)}>
+              <MountIcon type={m.type} className="size-4 text-muted" />
+              <span className="flex-1 truncate">{m.name}</span>
+              {!m.available && <span className="text-xs text-danger">offline</span>}
+              {m.name === activeName && <Check className="size-4" aria-hidden />}
+            </DropdownMenu.Item>
+          ))}
+          <DropdownMenu.Item className={`${menuItemCls} text-muted`} onSelect={() => open({ kind: 'addDrive' })}>
+            <Plus className="size-4" aria-hidden />
+            Add a drive
+          </DropdownMenu.Item>
+          {active && (
+            <>
+              <DropdownMenu.Separator className={menuSepCls} />
+              <DropdownMenu.Label className={menuLabelCls}>{active.name} settings</DropdownMenu.Label>
+              <DropdownMenu.CheckboxItem
+                className={menuItemCls}
+                checked={active.encryptDefault}
+                onCheckedChange={(on) => setDefault.mutate({ name: active.name, encryptDefault: on })}
+              >
+                <ShieldCheck className="size-4 text-muted" aria-hidden />
+                <span className="flex-1">Encrypt new uploads</span>
+                <DropdownMenu.ItemIndicator>
+                  <Check className="size-4" aria-hidden />
+                </DropdownMenu.ItemIndicator>
+              </DropdownMenu.CheckboxItem>
+              <DropdownMenu.Item className={`${menuItemCls} text-danger`} onSelect={() => open({ kind: 'detach', mount: active })}>
+                <Unplug className="size-4" aria-hidden />
+                Detach drive
+              </DropdownMenu.Item>
+            </>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}
+
+export function NewMenu() {
+  const open = useOpenDialog()
+  const dir = currentDir(useLocation().pathname)
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-sm font-medium text-accent-fg hover:opacity-85">
+          <Plus className="size-4" aria-hidden />
+          New
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className={menuContentCls} align="end" sideOffset={6}>
+          <DropdownMenu.Item className={menuItemCls} disabled={dir === '/'} onSelect={() => open({ kind: 'mkdir', dir })}>
+            <FolderPlus className="size-4 text-muted" aria-hidden />
+            New folder
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator className={menuSepCls} />
+          <DropdownMenu.Item className={menuItemCls} onSelect={() => open({ kind: 'addDrive' })}>
+            <HardDrive className="size-4 text-muted" aria-hidden />
+            Add a drive
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}

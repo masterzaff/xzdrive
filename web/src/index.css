@@ -3,45 +3,45 @@
 /* Design tokens. Components use the semantic names (bg-surface, text-muted,
    border-line, ...) so light/dark and future re-theming live here only. */
 :root {
-  --bg: #f8fafd;
+  --bg: #ffffff;
   --surface: #ffffff;
-  --sunken: #eef2f8;
-  --hover: #e9eef6;
-  --selected: #c2e7ff;
-  --line: #e1e5ea;
-  --fg: #1f1f1f;
-  --muted: #5f6368;
-  --accent: #0b57d0;
+  --sunken: #fafafa;
+  --hover: #f2f2f2;
+  --selected: #ebebeb;
+  --line: #ebebeb;
+  --fg: #171717;
+  --muted: #666666;
+  --accent: #171717;
   --accent-fg: #ffffff;
-  --accent-soft: #d3e3fd;
-  --danger: #b3261e;
-  --enc: #137333;
-  --enc-soft: #e6f4ea;
-  --warn-soft: #fef7e0;
-  --warn-line: #f9e1a0;
-  --shadow: 0 1px 3px rgb(0 0 0 / 0.12), 0 4px 16px rgb(0 0 0 / 0.08);
+  --accent-soft: #f2f2f2;
+  --danger: #da2f35;
+  --enc: #107d32;
+  --enc-soft: #e9f8ee;
+  --warn-soft: #fff7e6;
+  --warn-line: #f6d38a;
+  --shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 4px 8px rgb(0 0 0 / 0.04), 0 16px 24px -8px rgb(0 0 0 / 0.06);
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111214;
-    --surface: #1b1c1f;
-    --sunken: #222327;
-    --hover: #2a2c31;
-    --selected: #004a77;
-    --line: #2f3136;
-    --fg: #e3e3e3;
-    --muted: #9aa0a6;
-    --accent: #a8c7fa;
-    --accent-fg: #062e6f;
-    --accent-soft: #0b3a74;
-    --danger: #f2b8b5;
-    --enc: #81c995;
-    --enc-soft: #0f2d1a;
-    --warn-soft: #2e2510;
-    --warn-line: #5c4813;
-    --shadow: 0 1px 3px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.4);
+    --bg: #0a0a0a;
+    --surface: #0a0a0a;
+    --sunken: #111111;
+    --hover: #1a1a1a;
+    --selected: #232323;
+    --line: #262626;
+    --fg: #ededed;
+    --muted: #a1a1a1;
+    --accent: #ededed;
+    --accent-fg: #0a0a0a;
+    --accent-soft: #1f1f1f;
+    --danger: #ff6166;
+    --enc: #62c073;
+    --enc-soft: #0d2316;
+    --warn-soft: #231a04;
+    --warn-line: #4d3a0a;
+    --shadow: 0 0 0 1px #2e2e2e, 0 8px 24px rgb(0 0 0 / 0.6);
     color-scheme: dark;
   }
 }
@@ -64,10 +64,13 @@
   --color-warn-soft: var(--warn-soft);
   --color-warn-line: var(--warn-line);
   --shadow-pop: var(--shadow);
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 }
 
 body {
   background: var(--bg);
   color: var(--fg);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
 }

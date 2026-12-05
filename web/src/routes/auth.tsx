@@ -242,13 +242,13 @@ export function UnlockBanner() {
     },
   })
   return (
-    <div className="border-b border-warn-line bg-warn-soft px-4 py-3 text-sm md:px-6">
+    <div className="border-b border-warn-line bg-warn-soft px-4 py-2 text-sm">
       <form
         onSubmit={(e) => {
           e.preventDefault()
           unlock.mutate()
         }}
-        className="flex flex-wrap items-center gap-2"
+        className="mx-auto flex max-w-6xl flex-wrap items-center gap-2"
       >
         <span className="mr-auto">Encryption is locked. Encrypted files can’t be opened or uploaded until you unlock.</span>
         <input
@@ -258,7 +258,7 @@ export function UnlockBanner() {
           aria-label="Encryption passphrase"
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
-          className="rounded-full border border-warn-line bg-surface px-3 py-1.5"
+          className="h-8 rounded-md border border-warn-line bg-surface px-2.5"
         />
         <Button type="submit" disabled={!passphrase || unlock.isPending}>
           Unlock

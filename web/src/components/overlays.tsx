@@ -3,9 +3,9 @@ import { AlertDialog, Dialog } from 'radix-ui'
 import type { ReactNode } from 'react'
 import { Button, IconButton, Spinner } from '../lib/ui'
 
-const overlayCls = 'fixed inset-0 z-40 bg-black/40'
+const overlayCls = 'fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px]'
 const contentCls =
-  'fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-surface p-6 shadow-pop focus:outline-none'
+  'fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-surface p-6 shadow-pop focus:outline-none'
 
 /** A form dialog. `onSubmit` runs on Enter/primary button. */
 export function FormDialog({
@@ -36,7 +36,7 @@ export function FormDialog({
         <Dialog.Content className={contentCls} {...(description ? {} : { 'aria-describedby': undefined })}>
           <div className="mb-4 flex items-start justify-between gap-4">
             <div>
-              <Dialog.Title className="text-lg font-semibold">{title}</Dialog.Title>
+              <Dialog.Title className="text-lg font-semibold tracking-tight">{title}</Dialog.Title>
               {description && (
                 <Dialog.Description className="mt-1 text-sm text-muted">{description}</Dialog.Description>
               )}
@@ -96,7 +96,7 @@ export function ConfirmDialog({
       <AlertDialog.Portal>
         <AlertDialog.Overlay className={overlayCls} />
         <AlertDialog.Content className={contentCls}>
-          <AlertDialog.Title className="text-lg font-semibold">{title}</AlertDialog.Title>
+          <AlertDialog.Title className="text-lg font-semibold tracking-tight">{title}</AlertDialog.Title>
           <AlertDialog.Description className="mt-2 text-sm text-muted">{description}</AlertDialog.Description>
           <div className="mt-6 flex justify-end gap-2">
             <AlertDialog.Cancel asChild>

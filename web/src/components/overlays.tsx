@@ -1,11 +1,9 @@
 import { X } from 'lucide-react'
 import { AlertDialog, Dialog } from 'radix-ui'
 import type { ReactNode } from 'react'
+import { dialogContentCls as contentCls, dialogOverlayCls as overlayCls } from '../lib/styles'
 import { Button, IconButton, Spinner } from '../lib/ui'
 
-const overlayCls = 'fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px]'
-const contentCls =
-  'fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-surface p-6 shadow-pop focus:outline-none'
 
 /** A form dialog. `onSubmit` runs on Enter/primary button. */
 export function FormDialog({

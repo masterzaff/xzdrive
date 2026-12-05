@@ -1,11 +1,12 @@
 import { useMutation } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
-import { Lock, LockOpen, LogOut, Search, Trash } from 'lucide-react'
+import { HardDriveDownload, Lock, LockOpen, LogOut, Search, Trash } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useState } from 'react'
 import { Toaster } from 'sonner'
 import { API_URL, api, errorMessage, unwrap } from './api/client'
 import { DialogHost } from './components/Dialogs'
+import { useOpenDialog } from './lib/dialogs'
 import { DriveSwitcher, NewMenu } from './components/Nav'
 import { SearchBox } from './components/SearchBox'
 import { UploadPanel } from './components/UploadPanel'
@@ -69,6 +70,7 @@ export function Shell() {
 
 function TopBar({ locked }: { locked: boolean }) {
   const invalidate = useInvalidateStatus()
+  const openDialog = useOpenDialog()
   const lock = useMutation({
     mutationFn: async () => unwrap(await api.POST('/v1/encryption/lock')),
     onSuccess: invalidate,
@@ -129,6 +131,10 @@ function TopBar({ locked }: { locked: boolean }) {
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content className={menuContentCls} align="end" sideOffset={6}>
+            <DropdownMenu.Item className={menuItemCls} onSelect={() => openDialog({ kind: 'webdav' })}>
+              <HardDriveDownload className="size-4 text-muted" aria-hidden />
+              WebDAV access
+            </DropdownMenu.Item>
             <DropdownMenu.Item className={menuItemCls} disabled={locked} onSelect={() => lock.mutate()}>
               <Lock className="size-4 text-muted" aria-hidden />
               Lock encryption

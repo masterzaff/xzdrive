@@ -7,6 +7,7 @@ import { googleRedirectUri, useConnectGoogle, useGoogleClient } from '../lib/goo
 import { Field } from '../lib/ui'
 import { enqueue } from '../lib/uploads'
 import { ChoiceDialog, ConfirmDialog, FormDialog } from './overlays'
+import { WebDavDialog } from './WebDavDialog'
 
 /** Owns the app's dialogs; children open them with useOpenDialog(). */
 export function DialogHost({ children }: { children: ReactNode }) {
@@ -18,6 +19,7 @@ export function DialogHost({ children }: { children: ReactNode }) {
       {req?.kind === 'mkdir' && <NewFolderDialog dir={req.dir} onClose={close} />}
       {req?.kind === 'rename' && <RenameDialog entry={req.entry} onClose={close} />}
       {req?.kind === 'addDrive' && <AddDriveDialog onClose={close} />}
+      {req?.kind === 'webdav' && <WebDavDialog onClose={close} />}
       {req?.kind === 'detach' && <DetachDialog mount={req.mount} onClose={close} />}
       {req?.kind === 'replace' && <ReplaceDialog {...req} onClose={close} />}
     </DialogContext.Provider>

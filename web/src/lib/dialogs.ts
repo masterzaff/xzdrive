@@ -7,6 +7,7 @@ export type DialogRequest =
   | { kind: 'mkdir'; dir: string }
   | { kind: 'rename'; entry: Entry }
   | { kind: 'addDrive' }
+  | { kind: 'webdav' }
   | { kind: 'detach'; mount: Mount }
   | { kind: 'replace'; dir: string; files: File[]; conflicts: string[] }
 

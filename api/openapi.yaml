@@ -401,6 +401,47 @@ paths:
                   truncated: { type: boolean }
                   indexing: { type: boolean, description: "True while some mount hasn't finished its first index." }
         "400": { $ref: "#/components/responses/Error" }
+  /v1/app-passwords:
+    get:
+      operationId: listAppPasswords
+      summary: >-
+        Passwords for non-browser clients. WebDAV is served at /dav/ (HTTP
+        Basic auth, any user name, an app password); it isn't described in this
+        spec.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AppPassword" }
+    post:
+      operationId: createAppPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, description: "What it's for, e.g. \"Phone\"." }
+      responses:
+        "201":
+          description: Created. The password is only shown now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppPassword" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/app-passwords/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteAppPassword
+      responses:
+        "204": { description: Revoked. }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/trash:
     get:
       operationId: listTrash
@@ -690,6 +731,15 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    AppPassword:
+      type: object
+      required: [id, name, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
+        password: { type: string, description: Only in the response that creates it. }
     TrashItem:
       type: object
       required: [id, path, name, isDir, size, encrypted, deletedAt, available]

@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS names (            -- search index of every path on e
 	is_dir    INTEGER NOT NULL,
 	PRIMARY KEY (mount_id, path)
 );
+CREATE TABLE IF NOT EXISTS app_passwords (   -- WebDAV and other non-browser clients
+	id           TEXT PRIMARY KEY,
+	name         TEXT NOT NULL,
+	hash         BLOB NOT NULL UNIQUE,      -- sha256 of the random password
+	created_at   INTEGER NOT NULL,
+	last_used_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS sessions (
 	token_hash BLOB PRIMARY KEY,           -- sha256 of the cookie value
 	created_at INTEGER NOT NULL,

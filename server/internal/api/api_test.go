@@ -955,3 +955,81 @@ func TestThumbnails(t *testing.T) {
 		t.Fatal("cached plain thumb unavailable while locked")
 	}
 }
+
+func TestWebDAV(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	e.expect(e.do("POST", "/v1/fs/mkdir", map[string]string{"path": "/disk/private"}, nil), 204)
+	e.expect(e.do("PUT", "/v1/fs/policy", map[string]any{"path": "/disk/private", "encrypt": true}, nil), 204)
+
+	var ap struct{ ID, Password string }
+	e.expect(e.do("POST", "/v1/app-passwords", map[string]string{"name": "Phone"}, &ap), 201)
+	e.expect(e.do("POST", "/v1/app-passwords", map[string]string{"name": " "}, nil), 400)
+
+	dav := func(method, p string, body []byte, pass string, hdr ...string) (*http.Response, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(method, e.ts.URL+"/dav"+p, bytes.NewReader(body))
+		if pass != "" {
+			req.SetBasicAuth("anyone", pass)
+		}
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, b
+	}
+	if resp, _ := dav("PROPFIND", "/", nil, ""); resp.StatusCode != 401 || resp.Header.Get("WWW-Authenticate") == "" {
+		t.Fatalf("no auth: %d", resp.StatusCode)
+	}
+	if resp, _ := dav("PROPFIND", "/", nil, "wrong"); resp.StatusCode != 401 {
+		t.Fatalf("wrong pass: %d", resp.StatusCode)
+	}
+	resp, body := dav("PROPFIND", "/", nil, ap.Password, "Depth", "1")
+	if resp.StatusCode != 207 || !strings.Contains(string(body), "/dav/disk/") {
+		t.Fatalf("PROPFIND /: %d %s", resp.StatusCode, body)
+	}
+
+	data := pattern(200_000)
+	if resp, b := dav("PUT", "/disk/private/clip.bin", data, ap.Password); resp.StatusCode != 201 {
+		t.Fatalf("PUT: %d %s", resp.StatusCode, b)
+	}
+	var ent vfs.Entry
+	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/private/clip.bin", nil, &ent), 200)
+	if !ent.Encrypted || ent.Size != int64(len(data)) {
+		t.Fatalf("stored: %+v", ent)
+	}
+	resp, got := dav("GET", "/disk/private/clip.bin", nil, ap.Password, "Range", "bytes=100000-100099")
+	if resp.StatusCode != 206 || !bytes.Equal(got, data[100000:100100]) {
+		t.Fatalf("range GET: %d, %d bytes", resp.StatusCode, len(got))
+	}
+	if resp, _ := dav("MKCOL", "/disk/new", nil, ap.Password); resp.StatusCode != 201 {
+		t.Fatalf("MKCOL: %d", resp.StatusCode)
+	}
+	if resp, _ := dav("MOVE", "/disk/private/clip.bin", nil, ap.Password, "Destination", e.ts.URL+"/dav/disk/new/clip.bin"); resp.StatusCode != 201 {
+		t.Fatalf("MOVE: %d", resp.StatusCode)
+	}
+	if resp, _ := dav("DELETE", "/disk/new", nil, ap.Password); resp.StatusCode != 204 {
+		t.Fatalf("DELETE: %d", resp.StatusCode)
+	}
+	var items []vfs.TrashItem
+	e.expect(e.do("GET", "/v1/trash", nil, &items), 200)
+	if len(items) != 1 || items[0].Path != "/disk/new" {
+		t.Fatalf("WebDAV delete didn't go to the trash: %+v", items)
+	}
+
+	var aps []appPasswordJSON
+	e.expect(e.do("GET", "/v1/app-passwords", nil, &aps), 200)
+	if len(aps) != 1 || aps[0].LastUsedAt == nil || aps[0].Password != "" {
+		t.Fatalf("app passwords = %+v", aps)
+	}
+	e.expect(e.do("DELETE", "/v1/app-passwords/"+ap.ID, nil, nil), 204)
+	if resp, _ := dav("PROPFIND", "/", nil, ap.Password); resp.StatusCode != 401 {
+		t.Fatalf("revoked password still works: %d", resp.StatusCode)
+	}
+}

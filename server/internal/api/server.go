@@ -182,6 +182,16 @@ func (s *Server) registerRoutes() {
 	auth("PATCH /v1/uploads/{id}", s.appendUpload)
 	auth("DELETE /v1/uploads/{id}", s.cancelUpload)
 	auth("GET /v1/uploads/{id}/ws", s.uploadWS)
+
+	auth("GET /v1/app-passwords", s.listAppPasswords)
+	auth("POST /v1/app-passwords", s.createAppPassword)
+	auth("DELETE /v1/app-passwords/{id}", s.deleteAppPassword)
+
+	// WebDAV isn't part of the REST spec (and its methods aren't REST), so it
+	// is registered directly rather than through handle.
+	dav := s.davHandler()
+	s.mux.Handle(davPrefix, dav)
+	s.mux.Handle(davPrefix+"/", dav)
 }
 
 // Handler returns the full middleware chain.

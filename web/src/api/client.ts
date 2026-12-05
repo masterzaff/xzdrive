@@ -5,6 +5,7 @@ export type Entry = components['schemas']['Entry']
 export type Mount = components['schemas']['Mount']
 export type Status = components['schemas']['Status']
 export type ApiError = components['schemas']['Error']
+export type { components }
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? 'http://localhost:8080'
 

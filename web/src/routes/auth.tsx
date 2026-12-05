@@ -96,7 +96,7 @@ export function SetupPage({ onKit }: { onKit: (kit: string) => void }) {
           <input type="checkbox" checked={form.autoUnlock} onChange={set('autoUnlock')} className="mt-1" />
           <span>
             Unlock encryption automatically when the server starts
-            <span className="block text-xs text-neutral-500">
+            <span className="block text-xs text-muted">
               Keeps a key file on the server. Turn off to type the passphrase after every restart.
             </span>
           </span>
@@ -113,12 +113,12 @@ export function SetupPage({ onKit }: { onKit: (kit: string) => void }) {
               onChange={set('recoveryKit')}
               rows={3}
               spellCheck={false}
-              className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 font-mono text-xs dark:border-neutral-700 dark:bg-neutral-900"
+              className="w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-xs"
             />
-            <span className="mt-1 block text-xs text-neutral-500">Use the passphrase that belongs to this kit.</span>
+            <span className="mt-1 block text-xs text-muted">Use the passphrase that belongs to this kit.</span>
           </label>
         )}
-        {problem && (form.password || form.passphrase) && <p className="text-sm text-neutral-500">{problem}</p>}
+        {problem && (form.password || form.passphrase) && <p className="text-sm text-muted">{problem}</p>}
         <ErrorText error={setup.error} />
         <Button type="submit" disabled={!!problem || setup.isPending} className="w-full">
           {setup.isPending ? 'Setting up…' : 'Set up'}
@@ -168,7 +168,7 @@ export function RecoveryKitPage({ kit, onDone }: { kit: string; onDone: () => vo
           If this server is lost, the recovery kit plus your encryption passphrase is the only way back into your
           encrypted files. Store it outside the server, e.g. in a password manager or printed.
         </p>
-        <pre className="overflow-x-auto rounded-md bg-neutral-100 p-3 font-mono text-xs break-all whitespace-pre-wrap dark:bg-neutral-900">
+        <pre className="overflow-x-auto rounded-md bg-sunken p-3 font-mono text-xs break-all whitespace-pre-wrap">
           {kit}
         </pre>
         <div className="flex gap-2">
@@ -242,15 +242,15 @@ export function UnlockBanner() {
     },
   })
   return (
-    <div className="border-b border-amber-300 bg-amber-50 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-950">
+    <div className="border-b border-warn-line bg-warn-soft px-4 py-3 text-sm md:px-6">
       <form
         onSubmit={(e) => {
           e.preventDefault()
           unlock.mutate()
         }}
-        className="mx-auto flex max-w-5xl flex-wrap items-center gap-2"
+        className="flex flex-wrap items-center gap-2"
       >
-        <span className="mr-auto">🔒 Encryption is locked. Encrypted files can't be opened or uploaded.</span>
+        <span className="mr-auto">Encryption is locked. Encrypted files can’t be opened or uploaded until you unlock.</span>
         <input
           type="password"
           autoComplete="off"
@@ -258,7 +258,7 @@ export function UnlockBanner() {
           aria-label="Encryption passphrase"
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
-          className="rounded-md border border-amber-300 bg-white px-2 py-1 dark:border-amber-800 dark:bg-neutral-900"
+          className="rounded-full border border-warn-line bg-surface px-3 py-1.5"
         />
         <Button type="submit" disabled={!passphrase || unlock.isPending}>
           Unlock

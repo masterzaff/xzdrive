@@ -22,3 +22,9 @@ export function crumbs(path: string): { name: string; path: string }[] {
   const parts = path.split('/').filter(Boolean)
   return parts.map((name, i) => ({ name, path: '/' + parts.slice(0, i + 1).join('/') }))
 }
+
+/** Router pathname "/files/a%20b/c" → virtual path "/a b/c". */
+export function currentDir(pathname: string): string {
+  const rest = pathname.replace(/^\/files\/?/, '')
+  return '/' + rest.split('/').filter(Boolean).map(decodeURIComponent).join('/')
+}

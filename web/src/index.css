@@ -1,1 +1,73 @@
 @import "tailwindcss";
+
+/* Design tokens. Components use the semantic names (bg-surface, text-muted,
+   border-line, ...) so light/dark and future re-theming live here only. */
+:root {
+  --bg: #f8fafd;
+  --surface: #ffffff;
+  --sunken: #eef2f8;
+  --hover: #e9eef6;
+  --selected: #c2e7ff;
+  --line: #e1e5ea;
+  --fg: #1f1f1f;
+  --muted: #5f6368;
+  --accent: #0b57d0;
+  --accent-fg: #ffffff;
+  --accent-soft: #d3e3fd;
+  --danger: #b3261e;
+  --enc: #137333;
+  --enc-soft: #e6f4ea;
+  --warn-soft: #fef7e0;
+  --warn-line: #f9e1a0;
+  --shadow: 0 1px 3px rgb(0 0 0 / 0.12), 0 4px 16px rgb(0 0 0 / 0.08);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111214;
+    --surface: #1b1c1f;
+    --sunken: #222327;
+    --hover: #2a2c31;
+    --selected: #004a77;
+    --line: #2f3136;
+    --fg: #e3e3e3;
+    --muted: #9aa0a6;
+    --accent: #a8c7fa;
+    --accent-fg: #062e6f;
+    --accent-soft: #0b3a74;
+    --danger: #f2b8b5;
+    --enc: #81c995;
+    --enc-soft: #0f2d1a;
+    --warn-soft: #2e2510;
+    --warn-line: #5c4813;
+    --shadow: 0 1px 3px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.4);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-enc: var(--enc);
+  --color-enc-soft: var(--enc-soft);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-line: var(--warn-line);
+  --shadow-pop: var(--shadow);
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}

@@ -1,0 +1,17 @@
+# Runtime data: database, key files (server.key, kek.key), upload staging
+/data/
+*.sqlite
+*.sqlite-*
+*.key
+
+# Build output
+/server/bin/
+
+# Local env files (keep committed templates)
+.env
+.env.*
+!.env.example
+
+# Agent scratch work
+.agents/scratchpad/
+.agents/private/

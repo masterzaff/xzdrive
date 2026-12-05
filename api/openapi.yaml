@@ -1,0 +1,554 @@
+openapi: 3.1.0
+info:
+  title: xzdrive API
+  version: 0.1.0
+  description: |
+    Single-user API for xzdrive. Virtual paths look like `/<mount>/<path>`;
+    `/` lists the mounts. Sizes are always plaintext sizes.
+
+    Auth: `POST /v1/session` sets an HttpOnly, SameSite=Lax session cookie.
+    The web app runs on a CDN at a sibling subdomain, so requests are
+    cross-origin with credentials; the server allows only the configured
+    web origin.
+
+    Media and downloads use signed URLs from `POST /v1/fs/link`, because
+    `<img>`, `<video>` and download links can't attach credentials reliably.
+servers:
+  - url: https://api.example.com
+security:
+  - session: []
+
+paths:
+  /v1/status:
+    get:
+      operationId: getStatus
+      security: []
+      summary: Setup and lock state (no auth)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+
+  /v1/setup:
+    post:
+      operationId: setup
+      security: []
+      summary: First-run setup. Only allowed while not set up.
+      description: |
+        Creates the login password and the master key. Returns the recovery
+        kit, which the client must make the user save before continuing.
+        Pass `recoveryKit` to restore an existing master key instead.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetupRequest" }
+      responses:
+        "200":
+          description: Set up; session cookie is set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecoveryKit" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/session:
+    post:
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+                totp: { type: string, description: Reserved for 2FA. }
+      responses:
+        "204": { description: Logged in; session cookie set. }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: logout
+      responses:
+        "204": { description: Logged out. }
+
+  /v1/encryption/unlock:
+    post:
+      operationId: unlock
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [passphrase]
+              properties:
+                passphrase: { type: string }
+      responses:
+        "204": { description: Unlocked. }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/encryption/lock:
+    post:
+      operationId: lock
+      responses:
+        "204": { description: Locked until the next unlock (or restart with auto-unlock). }
+  /v1/encryption/recovery-kit:
+    get:
+      operationId: getRecoveryKit
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecoveryKit" }
+        "423": { $ref: "#/components/responses/Error" }
+  /v1/encryption/passphrase:
+    put:
+      operationId: changePassphrase
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [oldPassphrase, newPassphrase]
+              properties:
+                oldPassphrase: { type: string }
+                newPassphrase: { type: string, minLength: 12 }
+      responses:
+        "200":
+          description: Changed. The old recovery kit still works with the old passphrase; replace it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecoveryKit" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/encryption/auto-unlock:
+    put:
+      operationId: setAutoUnlock
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "204": { description: Saved. }
+        "423": { $ref: "#/components/responses/Error" }
+
+  /v1/mounts:
+    get:
+      operationId: listMounts
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Mount" }
+    post:
+      operationId: createMount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateMount" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Mount" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/mounts/{name}:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateMount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                encryptDefault: { type: boolean }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Mount" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteMount
+      summary: Detach a mount. Stored files are not touched.
+      responses:
+        "204": { description: Detached. }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/fs/list:
+    get:
+      operationId: listDir
+      parameters:
+        - $ref: "#/components/parameters/Path"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: "#/components/schemas/Entry" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/fs/stat:
+    get:
+      operationId: stat
+      parameters:
+        - $ref: "#/components/parameters/Path"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/fs/mkdir:
+    post:
+      operationId: mkdir
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string }
+      responses:
+        "204": { description: Created (or already existed). }
+  /v1/fs/move:
+    post:
+      operationId: move
+      summary: Rename/move within one mount. Files keep their encryption state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to]
+              properties:
+                from: { type: string }
+                to: { type: string }
+      responses:
+        "204": { description: Moved. }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/fs/delete:
+    post:
+      operationId: deletePath
+      summary: Delete a file or a folder tree.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string }
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/fs/policy:
+    get:
+      operationId: getPolicy
+      summary: Effective encrypt-new-uploads policy for a folder.
+      parameters:
+        - $ref: "#/components/parameters/Path"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EffectivePolicy" }
+    put:
+      operationId: setPolicy
+      summary: Set (true/false) or clear (null) a folder's own policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, encrypt]
+              properties:
+                path: { type: string }
+                encrypt: { type: [boolean, "null"] }
+      responses:
+        "204": { description: Saved. Existing files are not converted. }
+  /v1/fs/convert:
+    post:
+      operationId: convert
+      summary: Encrypt or decrypt one file in place (same path).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, encrypt]
+              properties:
+                path: { type: string }
+                encrypt: { type: boolean }
+      responses:
+        "200":
+          description: Converted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "409":
+          description: The file changed on the provider during conversion.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /v1/fs/link:
+    post:
+      operationId: createLink
+      summary: Short-lived signed URL for downloading/streaming a file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string }
+                download: { type: boolean, description: "Content-Disposition: attachment" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expiresAt]
+                properties:
+                  url: { type: string }
+                  expiresAt: { type: string, format: date-time }
+
+  /dl/{token}:
+    get:
+      operationId: download
+      security: []
+      summary: Signed download. Supports single HTTP Range requests.
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+        - { name: Range, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: Whole file (plaintext).
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "206":
+          description: Partial content.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+
+  /v1/uploads:
+    post:
+      operationId: createUpload
+      summary: Start a resumable upload session.
+      description: |
+        Data is sent with `PATCH /v1/uploads/{id}` (HTTP chunks, each under
+        `chunkMax`, for mobile/background uploads) or over the WebSocket at
+        `GET /v1/uploads/{id}/ws` (browser). Both feed the same session; after
+        a disconnect, `GET /v1/uploads/{id}` returns the committed offset to
+        resume from. The file appears at `path` only when all bytes arrived.
+
+        WebSocket protocol: client sends binary frames of file data in order,
+        starting at the committed offset. The server replies with text frames
+        `{"offset": n}` after each commit and `{"done": true, "entry": {...}}`
+        or `{"error": "..."}` at the end.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, size]
+              properties:
+                path: { type: string }
+                size: { type: integer, format: int64, minimum: 0 }
+                encrypt:
+                  type: [boolean, "null"]
+                  description: null/absent = use the folder/mount policy.
+                modTime: { type: string, format: date-time }
+                sha256: { type: string, description: Optional plaintext hash, verified at the end. }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadSession" }
+        "423": { $ref: "#/components/responses/Error" }
+  /v1/uploads/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getUpload
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadSession" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: appendUpload
+      parameters:
+        - { name: Upload-Offset, in: header, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Chunk committed. `entry` is set once the upload completes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadSession" }
+        "409":
+          description: Upload-Offset doesn't match the committed offset.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadSession" }
+    delete:
+      operationId: cancelUpload
+      responses:
+        "204": { description: Cancelled. }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: xzd_session
+  parameters:
+    Path:
+      name: path
+      in: query
+      required: true
+      schema: { type: string, example: /drive1/photos }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [bad_request, unauthorized, not_found, conflict, changed, locked, not_set_up, already_set_up, too_many_requests, internal]
+        message: { type: string }
+    Status:
+      type: object
+      required: [setUp, encryption, autoUnlock, version]
+      properties:
+        setUp: { type: boolean }
+        encryption: { type: string, enum: [uninitialized, locked, unlocked] }
+        autoUnlock: { type: boolean }
+        authenticated: { type: boolean }
+        version: { type: string }
+    SetupRequest:
+      type: object
+      required: [password, passphrase]
+      properties:
+        password: { type: string, minLength: 12, description: Login password. }
+        passphrase: { type: string, minLength: 12, description: Encryption passphrase (seals the master key). }
+        autoUnlock: { type: boolean, default: true }
+        recoveryKit: { type: string, description: Restore an existing master key instead of creating one. }
+    RecoveryKit:
+      type: object
+      required: [recoveryKit]
+      properties:
+        recoveryKit: { type: string, example: "xzdrive-recovery-v1:..." }
+    Mount:
+      type: object
+      required: [name, type, root, encryptDefault, available]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [local, webdav, drive] }
+        root: { type: string }
+        encryptDefault: { type: boolean }
+        available: { type: boolean }
+        error: { type: string }
+    CreateMount:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$" }
+        type: { type: string, enum: [local, webdav, drive] }
+        root: { type: string, default: "" }
+        options:
+          type: object
+          additionalProperties: { type: string }
+          description: Backend options (e.g. webdav url/user/pass). Write-only; never returned.
+        encryptDefault: { type: boolean, default: false }
+    Entry:
+      type: object
+      required: [path, name, isDir, size, modTime, encrypted]
+      properties:
+        path: { type: string }
+        name: { type: string }
+        isDir: { type: boolean }
+        size: { type: integer, format: int64, description: Plaintext size; -1 for folders. }
+        modTime: { type: string, format: date-time }
+        encrypted: { type: boolean }
+        sha256: { type: string }
+        version: { type: string }
+        encryptPolicy:
+          type: [boolean, "null"]
+          description: A folder's own policy; absent/null = inherits.
+    EffectivePolicy:
+      type: object
+      required: [encrypt, source]
+      properties:
+        encrypt: { type: boolean }
+        source: { type: string, enum: [folder, mount, default] }
+        from: { type: string, description: Folder or mount the setting comes from. }
+    UploadSession:
+      type: object
+      required: [id, path, size, offset, chunkMax, encrypt]
+      properties:
+        id: { type: string }
+        path: { type: string }
+        size: { type: integer, format: int64 }
+        offset: { type: integer, format: int64, description: Bytes committed so far. }
+        chunkMax: { type: integer, format: int64, description: Max bytes per PATCH (kept under proxy body limits). }
+        encrypt: { type: boolean }
+        expiresAt: { type: string, format: date-time }
+        entry: { $ref: "#/components/schemas/Entry" }

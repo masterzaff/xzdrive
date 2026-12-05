@@ -65,10 +65,7 @@ func NewRclone(ctx context.Context, name, typ, root string, config map[string]st
 	if err != nil {
 		return nil, err
 	}
-	m := configmap.Simple{}
-	for k, v := range config {
-		m[k] = v
-	}
+	m := withDefaults(info, config)
 	for _, opt := range info.Options {
 		if v, ok := m[opt.Name]; ok && opt.IsPassword && v != "" {
 			if m[opt.Name], err = obscure.Obscure(v); err != nil {
@@ -84,6 +81,23 @@ func NewRclone(ctx context.Context, name, typ, root string, config map[string]st
 		return nil, err
 	}
 	return &Rclone{typ: typ, f: f}, nil
+}
+
+// withDefaults copies config and fills every option it leaves out with
+// rclone's default (e.g. Drive's chunk_size), which rclone otherwise only
+// applies through its global config layers (env vars, config file) that
+// xzdrive deliberately doesn't use.
+func withDefaults(info *fs.RegInfo, config map[string]string) configmap.Simple {
+	m := configmap.Simple{}
+	for _, opt := range info.Options {
+		if _, ok := config[opt.Name]; !ok && opt.Default != nil {
+			m[opt.Name] = opt.String()
+		}
+	}
+	for k, v := range config {
+		m[k] = v
+	}
+	return m
 }
 
 // Type returns the rclone backend type.

@@ -1,6 +1,8 @@
 package backend
 
 import (
+	"github.com/rclone/rclone/fs"
+
 	"bytes"
 	"context"
 	"errors"
@@ -209,5 +211,16 @@ func conformance(t *testing.T, b Backend) {
 func TestUnsupportedType(t *testing.T) {
 	if _, err := NewRclone(context.Background(), "x", "s3", "", nil); err == nil {
 		t.Fatal("unsupported type accepted")
+	}
+}
+
+func TestWithDefaults(t *testing.T) {
+	info, err := fs.Find("drive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := withDefaults(info, map[string]string{"scope": "drive", "skip_gdocs": "true"})
+	if m["chunk_size"] != "8Mi" || m["scope"] != "drive" || m["skip_gdocs"] != "true" {
+		t.Fatalf("chunk_size=%q scope=%q skip_gdocs=%q", m["chunk_size"], m["scope"], m["skip_gdocs"])
 	}
 }

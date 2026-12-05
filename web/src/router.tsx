@@ -1,8 +1,6 @@
 import { createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router'
 import { FilesPage } from './routes/files'
-import { GoogleCallbackPage } from './routes/oauth'
-import { SearchPage } from './routes/search'
-import { TrashPage } from './routes/trash'
+import { GoogleCallbackPage, Page, SearchPage, TrashPage } from './routes/lazy'
 import { Shell } from './shell'
 
 const rootRoute = createRootRoute({ component: Shell })
@@ -32,14 +30,22 @@ const googleCallbackRoute = createRoute({
   path: 'oauth/google',
   validateSearch: (s: Record<string, unknown>) => ({ state: str(s.state), code: str(s.code), error: str(s.error) }),
   component: function GoogleCallback() {
-    return <GoogleCallbackPage {...googleCallbackRoute.useSearch()} />
+    return (
+      <Page>
+        <GoogleCallbackPage {...googleCallbackRoute.useSearch()} />
+      </Page>
+    )
   },
 })
 
 const trashRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'trash',
-  component: TrashPage,
+  component: () => (
+    <Page>
+      <TrashPage />
+    </Page>
+  ),
 })
 
 const searchRoute = createRoute({
@@ -47,7 +53,11 @@ const searchRoute = createRoute({
   path: 'search',
   validateSearch: (s: Record<string, unknown>) => ({ q: str(s.q) ?? '' }),
   component: function SearchRouteView() {
-    return <SearchPage q={searchRoute.useSearch().q} />
+    return (
+      <Page>
+        <SearchPage q={searchRoute.useSearch().q} />
+      </Page>
+    )
   },
 })
 

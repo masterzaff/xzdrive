@@ -371,6 +371,36 @@ paths:
         "204": { description: Deleted for good. }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/search:
+    get:
+      operationId: search
+      summary: >-
+        Find files and folders whose name contains q (case-insensitive), across
+        all mounts. Uses an index that xzdrive updates on its own changes and
+        rebuilds every 6 hours; up to 200 results.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, truncated, indexing]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, name, isDir]
+                      properties:
+                        path: { type: string }
+                        name: { type: string }
+                        isDir: { type: boolean }
+                  truncated: { type: boolean }
+                  indexing: { type: boolean, description: "True while some mount hasn't finished its first index." }
+        "400": { $ref: "#/components/responses/Error" }
   /v1/trash:
     get:
       operationId: listTrash

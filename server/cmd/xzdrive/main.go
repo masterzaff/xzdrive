@@ -43,6 +43,10 @@ var version = "dev"
 // trashRetention is how long deleted items stay restorable.
 const trashRetention = 30 * 24 * time.Hour
 
+// searchReindex is how often each mount is re-walked to pick up changes
+// made directly on the provider.
+const searchReindex = 6 * time.Hour
+
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log); err != nil {
@@ -119,6 +123,9 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	go v.RunIndexer(ctx, searchReindex, func(mount string, err error) {
+		log.Warn("indexing mount for search", "mount", mount, "err", err)
+	})
 	go func() {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()

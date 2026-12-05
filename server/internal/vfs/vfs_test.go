@@ -414,3 +414,65 @@ func TestMountPersistenceAndValidation(t *testing.T) {
 		t.Fatal("mount not removed")
 	}
 }
+
+func TestSearchIndex(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	e.put(t, "/d/Photos/Beach.JPG", []byte("x"), nil)
+	// Written behind xzdrive's back: found only after a re-index.
+	if _, err := e.raw.Put(ctx, "Photos/beach-2.jpg", bytes.NewReader([]byte("y")), 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	names := func(q string) []string {
+		t.Helper()
+		r, err := e.v.Search(ctx, q, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, h := range r.Results {
+			out = append(out, h.Path)
+		}
+		return out
+	}
+	if got := names("beach"); len(got) != 1 || got[0] != "/d/Photos/Beach.JPG" {
+		t.Fatalf("before re-index: %v", got)
+	}
+	if got := names("photos"); len(got) != 1 || got[0] != "/d/Photos" {
+		t.Fatalf("parent folder not indexed: %v", got)
+	}
+	if err := e.v.IndexMount(ctx, e.v.Mounts()[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := names("BEACH"); len(got) != 2 {
+		t.Fatalf("after re-index: %v", got)
+	}
+	if err := e.v.Move(ctx, "/d/Photos", "/d/Trips"); err != nil {
+		t.Fatal(err)
+	}
+	if got := names("beach"); len(got) != 2 || !strings.HasPrefix(got[0], "/d/Trips/") {
+		t.Fatalf("after move: %v", got)
+	}
+	ti, err := e.v.Trash(ctx, "/d/Trips")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names("beach"); len(got) != 0 {
+		t.Fatalf("trashed items still found: %v", got)
+	}
+	if err := e.v.IndexMount(ctx, e.v.Mounts()[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := names("beach"); len(got) != 0 {
+		t.Fatalf("re-index walked into the trash: %v", got)
+	}
+	if _, err := e.v.RestoreTrash(ctx, ti.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := names("beach"); len(got) != 2 {
+		t.Fatalf("after restore: %v", got)
+	}
+	if r, _ := e.v.Search(ctx, "beach", 1); len(r.Results) != 1 || !r.Truncated {
+		t.Fatalf("limit: %+v", r)
+	}
+}

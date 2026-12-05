@@ -1,12 +1,13 @@
 import { useMutation } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
-import { Lock, LockOpen, LogOut, Trash } from 'lucide-react'
+import { Lock, LockOpen, LogOut, Search, Trash } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useState } from 'react'
 import { Toaster } from 'sonner'
 import { API_URL, api, errorMessage, unwrap } from './api/client'
 import { DialogHost } from './components/Dialogs'
 import { DriveSwitcher, NewMenu } from './components/Nav'
+import { SearchBox } from './components/SearchBox'
 import { UploadPanel } from './components/UploadPanel'
 import { useInvalidateStatus, useStatus } from './lib/hooks'
 import { menuContentCls, menuItemCls, menuSepCls } from './lib/styles'
@@ -88,7 +89,19 @@ function TopBar({ locked }: { locked: boolean }) {
         <path d="M16.88 3.549L7.12 20.451" stroke="currentColor" strokeWidth="1.5" />
       </svg>
       <DriveSwitcher />
-      <div className="flex-1" />
+      <div className="flex flex-1 justify-center px-2">
+        <div className="hidden w-full max-w-sm sm:block">
+          <SearchBox />
+        </div>
+      </div>
+      <Link
+        to="/search"
+        search={{ q: '' }}
+        aria-label="Search"
+        className="inline-flex size-8 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg sm:hidden"
+      >
+        <Search className="size-4" />
+      </Link>
       <span
         className={`mr-2 hidden items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium sm:flex ${
           locked ? 'border-warn-line bg-warn-soft' : 'border-transparent bg-enc-soft text-enc'

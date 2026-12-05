@@ -74,6 +74,9 @@ type VFS struct {
 
 	mu     sync.RWMutex
 	mounts map[string]*Mount
+
+	indexOnce sync.Once
+	index     *indexState
 }
 
 func New(st *store.Store, km *keys.Manager) *VFS {
@@ -196,6 +199,7 @@ func (v *VFS) CreateMount(ctx context.Context, mc MountConfig) (*Mount, error) {
 	v.mu.Lock()
 	v.mounts[m.Name] = m
 	v.mu.Unlock()
+	v.kickIndex(m.ID)
 	return m, nil
 }
 
@@ -249,6 +253,8 @@ func (v *VFS) DeleteMount(ctx context.Context, name string) error {
 	if err := v.st.DeleteMount(ctx, m.ID); err != nil {
 		return err
 	}
+	// Mount IDs can be reused; don't let a new mount inherit this index time.
+	_ = v.st.DeleteMeta(ctx, indexMetaKey(m.ID))
 	delete(v.mounts, name)
 	return nil
 }
@@ -668,6 +674,7 @@ func (v *VFS) Put(ctx context.Context, p string, r io.Reader, size int64, o PutO
 	if err := v.st.PutFile(ctx, m.ID, rel, fi); err != nil {
 		return Entry{}, err
 	}
+	v.indexAdd(ctx, m, rel, false)
 	return v.toEntry(m, be, fi), nil
 }
 
@@ -728,7 +735,11 @@ func (v *VFS) Mkdir(ctx context.Context, p string) error {
 	if m == nil || rel == "" {
 		return ErrIsRoot
 	}
-	return m.B.Mkdir(ctx, rel)
+	if err := m.B.Mkdir(ctx, rel); err != nil {
+		return err
+	}
+	v.indexAdd(ctx, m, rel, true)
+	return nil
 }
 
 // Delete removes a file or a folder tree.
@@ -743,6 +754,7 @@ func (v *VFS) Delete(ctx context.Context, p string) error {
 	if err := m.B.Delete(ctx, rel); err != nil {
 		return err
 	}
+	v.indexDelete(ctx, m, rel)
 	if err := v.st.DeleteFiles(ctx, m.ID, rel); err != nil {
 		return err
 	}
@@ -772,6 +784,7 @@ func (v *VFS) Move(ctx context.Context, from, to string) error {
 	if err := mf.B.Move(ctx, relFrom, relTo); err != nil {
 		return err
 	}
+	v.indexMove(ctx, mf, relFrom, relTo)
 	// Cached detection is keyed by path; let the new paths be re-detected.
 	if err := v.st.DeleteFiles(ctx, mf.ID, relFrom); err != nil {
 		return err

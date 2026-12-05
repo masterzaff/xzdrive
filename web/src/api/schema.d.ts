@@ -309,6 +309,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find files and folders whose name contains q (case-insensitive), across all mounts. Uses an index that xzdrive updates on its own changes and rebuilds every 6 hours; up to 200 results. */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/trash": {
         parameters: {
             query?: never;
@@ -1207,6 +1224,38 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    search: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        results: {
+                            path: string;
+                            name: string;
+                            isDir: boolean;
+                        }[];
+                        truncated: boolean;
+                        /** @description True while some mount hasn't finished its first index. */
+                        indexing: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
         };
     };
     listTrash: {

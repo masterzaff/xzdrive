@@ -162,6 +162,8 @@ func (s *Server) registerRoutes() {
 	auth("POST /v1/fs/convert", s.convert)
 	auth("POST /v1/fs/link", s.createLink)
 
+	auth("GET /v1/search", s.search)
+
 	auth("GET /v1/trash", s.listTrash)
 	auth("DELETE /v1/trash", s.emptyTrash)
 	auth("POST /v1/trash/{id}/restore", s.restoreTrash)

@@ -203,6 +203,22 @@ func (s *Server) deletePath(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, t)
 }
 
+// --- search ---
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		s.fail(w, r, badRequest("missing q"))
+		return
+	}
+	res, err := s.vfs.Search(r.Context(), q, 200)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // --- trash ---
 
 func (s *Server) listTrash(w http.ResponseWriter, r *http.Request) {

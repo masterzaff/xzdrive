@@ -1,6 +1,7 @@
 import { createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router'
 import { FilesPage } from './routes/files'
 import { GoogleCallbackPage } from './routes/oauth'
+import { SearchPage } from './routes/search'
 import { TrashPage } from './routes/trash'
 import { Shell } from './shell'
 
@@ -41,7 +42,16 @@ const trashRoute = createRoute({
   component: TrashPage,
 })
 
-const routeTree = rootRoute.addChildren([indexRoute, filesRoute, trashRoute, googleCallbackRoute])
+const searchRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'search',
+  validateSearch: (s: Record<string, unknown>) => ({ q: str(s.q) ?? '' }),
+  component: function SearchRouteView() {
+    return <SearchPage q={searchRoute.useSearch().q} />
+  },
+})
+
+const routeTree = rootRoute.addChildren([indexRoute, filesRoute, trashRoute, searchRoute, googleCallbackRoute])
 
 export const router = createRouter({ routeTree })
 

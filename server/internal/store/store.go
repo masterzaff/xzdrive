@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS trash (
 	encrypted  INTEGER NOT NULL,
 	deleted_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS names (            -- search index of every path on every mount
+	mount_id  INTEGER NOT NULL REFERENCES mounts(id) ON DELETE CASCADE,
+	path      TEXT NOT NULL,                -- relative to the mount root
+	name_fold TEXT NOT NULL,                -- lower-cased base name
+	is_dir    INTEGER NOT NULL,
+	PRIMARY KEY (mount_id, path)
+);
 CREATE TABLE IF NOT EXISTS sessions (
 	token_hash BLOB PRIMARY KEY,           -- sha256 of the cookie value
 	created_at INTEGER NOT NULL,

@@ -884,3 +884,19 @@ func TestTrash(t *testing.T) {
 		t.Fatalf("trash after emptying = %+v", items)
 	}
 }
+
+func TestSearch(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	e.upload("/disk/Reports/q3-report.pdf", []byte("pdf"), nil)
+	var res struct {
+		Results []vfs.SearchHit
+		Truncated, Indexing bool
+	}
+	e.expect(e.do("GET", "/v1/search?q=REPORT", nil, &res), 200)
+	if len(res.Results) != 2 || res.Results[0].Path != "/disk/Reports" || !res.Results[0].IsDir {
+		t.Fatalf("search = %+v", res)
+	}
+	e.expect(e.do("GET", "/v1/search?q=", nil, nil), 400)
+}

@@ -80,7 +80,7 @@ function TopBar({ locked }: { locked: boolean }) {
         <span className="flex size-6 items-center justify-center rounded-md bg-accent font-mono text-[11px] font-bold text-accent-fg">
           xz
         </span>
-        <span className="hidden sm:inline">xzdrive</span>
+        <span>drive</span>
       </div>
       <svg viewBox="0 0 24 24" className="size-5 shrink-0 text-line" aria-hidden>
         <path d="M16.88 3.549L7.12 20.451" stroke="currentColor" strokeWidth="1.5" />

@@ -35,6 +35,8 @@ export interface paths {
          * @description Creates the login password and the master key. Returns the recovery
          *     kit, which the client must make the user save before continuing.
          *     Pass `recoveryKit` to restore an existing master key instead.
+         *     `setupToken` is printed in the server log on first start (or set via
+         *     XZD_SETUP_TOKEN), so nobody else can claim a fresh server.
          */
         post: operations["setup"];
         delete?: never;
@@ -342,10 +344,12 @@ export interface paths {
          *     a disconnect, `GET /v1/uploads/{id}` returns the committed offset to
          *     resume from. The file appears at `path` only when all bytes arrived.
          *
-         *     WebSocket protocol: client sends binary frames of file data in order,
-         *     starting at the committed offset. The server replies with text frames
-         *     `{"offset": n}` after each commit and `{"done": true, "entry": {...}}`
-         *     or `{"error": "..."}` at the end.
+         *     Once all bytes arrived the session is `finalizing` (encrypting and
+         *     uploading to the provider, in the background), then `done` with
+         *     `entry`, or `failed` with `error`. Retry a failed one by sending an
+         *     empty PATCH at `Upload-Offset: size` (or reconnecting the WebSocket).
+         *     If `sha256` was given and doesn't match, the session goes back to
+         *     `receiving` at offset 0 with `error` set.
          */
         post: operations["createUpload"];
         delete?: never;
@@ -372,6 +376,33 @@ export interface paths {
         patch: operations["appendUpload"];
         trace?: never;
     };
+    "/v1/uploads/{id}/ws": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * WebSocket upload transport.
+         * @description The client sends binary frames of file data in order (each at most
+         *     `chunkMax` bytes), starting at the committed offset. The server sends
+         *     text frames: `{"offset": n}` on connect and after each committed
+         *     frame, `{"state": "finalizing"}` as a keepalive while finalising, and
+         *     finally `{"done": true, "entry": {...}}` or `{"error": "..."}`.
+         *     If the socket drops, reconnect and continue from the last offset.
+         */
+        get: operations["uploadWebSocket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -390,6 +421,8 @@ export interface components {
             version: string;
         };
         SetupRequest: {
+            /** @description From the server log on first start. */
+            setupToken: string;
             /** @description Login password. */
             password: string;
             /** @description Encryption passphrase (seals the master key). */
@@ -467,6 +500,9 @@ export interface components {
             encrypt: boolean;
             /** Format: date-time */
             expiresAt?: string;
+            /** @enum {string} */
+            state: "receiving" | "finalizing" | "done" | "failed";
+            error?: string;
             entry?: components["schemas"]["Entry"];
         };
     };
@@ -532,7 +568,10 @@ export interface operations {
                     "application/json": components["schemas"]["RecoveryKit"];
                 };
             };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            429: components["responses"]["Error"];
         };
     };
     login: {
@@ -1144,6 +1183,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: components["responses"]["Error"];
         };
     };
     appendUpload: {
@@ -1181,6 +1221,37 @@ export interface operations {
                     "application/json": components["schemas"]["UploadSession"];
                 };
             };
+            /** @description Chunk larger than `chunkMax` or the bytes left. Bytes up to the limit are kept; check `GET` for the offset. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    uploadWebSocket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to WebSocket. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
 }

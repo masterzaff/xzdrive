@@ -46,6 +46,11 @@ CREATE TABLE IF NOT EXISTS file_cache (
 	sha256     TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (mount_id, path)
 );
+CREATE TABLE IF NOT EXISTS sessions (
+	token_hash BLOB PRIMARY KEY,           -- sha256 of the cookie value
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL
+);
 `
 
 // Open opens (and migrates) the database at path. Use ":memory:" in tests.
@@ -301,5 +306,37 @@ func (s *Store) PutFile(ctx context.Context, mountID int64, path string, fi File
 func (s *Store) DeleteFiles(ctx context.Context, mountID int64, p string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM file_cache WHERE mount_id = ? AND `+underClause,
 		append([]any{mountID}, underArgs(p)...)...)
+	return err
+}
+
+// --- sessions ---
+
+func (s *Store) CreateSession(ctx context.Context, tokenHash []byte, expires time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)`,
+		tokenHash, time.Now().Unix(), expires.Unix())
+	return err
+}
+
+// SessionValid reports whether an unexpired session with this hash exists.
+func (s *Store) SessionValid(ctx context.Context, tokenHash []byte) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sessions WHERE token_hash = ? AND expires_at > ?`, tokenHash, time.Now().Unix()).Scan(&n)
+	return n > 0, err
+}
+
+func (s *Store) DeleteSession(ctx context.Context, tokenHash []byte) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
+	return err
+}
+
+// DeleteAllSessions logs out everywhere (e.g. after a password change).
+func (s *Store) DeleteAllSessions(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions`)
+	return err
+}
+
+func (s *Store) PruneSessions(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, time.Now().Unix())
 	return err
 }

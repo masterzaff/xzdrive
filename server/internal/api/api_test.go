@@ -1,0 +1,699 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"gopkg.in/yaml.v3"
+
+	"xzdrive/internal/keys"
+	"xzdrive/internal/store"
+	"xzdrive/internal/vfs"
+	"xzdrive/internal/xzcrypt"
+)
+
+var testArgon = xzcrypt.Argon2Params{Time: 1, MemKiB: 19 * 1024, Threads: 1}
+
+const (
+	testOrigin   = "https://web.example.test"
+	testToken    = "setup-token-123"
+	testPassword = "correct horse battery"
+	testPass     = "encryption passphrase!"
+)
+
+type env struct {
+	t       *testing.T
+	ctx     context.Context
+	srv     *Server
+	ts      *httptest.Server
+	c       *http.Client
+	dataDir string // the local mount's root
+	dir     string // server state
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dir := t.TempDir()
+	return startEnv(t, dir)
+}
+
+func startEnv(t *testing.T, dir string) *env {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	st, err := store.Open(filepath.Join(dir, "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	km, err := keys.New(ctx, st, filepath.Join(dir, "keys"), testArgon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := vfs.New(st, km)
+	if err := v.LoadMounts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(ctx, Config{
+		AllowedOrigins: []string{testOrigin},
+		StagingDir:     filepath.Join(dir, "staging"),
+		ChunkMax:       64 << 10,
+		SetupToken:     testToken,
+		Argon:          testArgon,
+		Version:        "test",
+	}, st, km, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	srv.cfg.PublicURL = ts.URL
+	jar, _ := cookiejar.New(nil)
+	data := filepath.Join(dir, "files")
+	os.MkdirAll(data, 0o700)
+	return &env{t: t, ctx: ctx, srv: srv, ts: ts, c: &http.Client{Jar: jar}, dataDir: data, dir: dir}
+}
+
+// do sends a request and decodes a JSON response into out (if non-nil).
+func (e *env) do(method, path string, body any, out any, hdr ...string) *http.Response {
+	e.t.Helper()
+	var rd io.Reader
+	ctype := "application/json"
+	switch b := body.(type) {
+	case nil:
+	case []byte:
+		rd, ctype = bytes.NewReader(b), "application/offset+octet-stream"
+	default:
+		raw, _ := json.Marshal(b)
+		rd = bytes.NewReader(raw)
+	}
+	req, _ := http.NewRequest(method, e.ts.URL+path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", ctype)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	resp, err := e.c.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if out != nil && len(raw) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			e.t.Fatalf("%s %s: decoding %q: %v", method, path, raw, err)
+		}
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(raw))
+	return resp
+}
+
+func (e *env) expect(resp *http.Response, status int) {
+	e.t.Helper()
+	if resp.StatusCode != status {
+		raw, _ := io.ReadAll(resp.Body)
+		e.t.Fatalf("%s %s: status %d, want %d: %s", resp.Request.Method, resp.Request.URL.Path, resp.StatusCode, status, raw)
+	}
+}
+
+func (e *env) setUp() string {
+	e.t.Helper()
+	var kit struct{ RecoveryKit string }
+	e.expect(e.do("POST", "/v1/setup", map[string]any{
+		"setupToken": testToken, "password": testPassword, "passphrase": testPass,
+	}, &kit), 200)
+	if !strings.HasPrefix(kit.RecoveryKit, "xzdrive-recovery-v1:") {
+		e.t.Fatalf("recovery kit = %q", kit.RecoveryKit)
+	}
+	return kit.RecoveryKit
+}
+
+func (e *env) mount(name string, encryptDefault bool) {
+	e.t.Helper()
+	e.expect(e.do("POST", "/v1/mounts", map[string]any{
+		"name": name, "type": "local", "root": e.dataDir, "encryptDefault": encryptDefault,
+	}, nil), 201)
+}
+
+type sessionResp struct {
+	ID     string     `json:"id"`
+	Offset int64      `json:"offset"`
+	State  string     `json:"state"`
+	Error  string     `json:"error"`
+	Entry  *vfs.Entry `json:"entry"`
+}
+
+func (e *env) waitUpload(id string) sessionResp {
+	e.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var s sessionResp
+		e.expect(e.do("GET", "/v1/uploads/"+id, nil, &s), 200)
+		if s.State != "finalizing" {
+			return s
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatal("upload never finished")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (e *env) upload(path string, data []byte, encrypt *bool) vfs.Entry {
+	e.t.Helper()
+	var s sessionResp
+	e.expect(e.do("POST", "/v1/uploads", map[string]any{"path": path, "size": len(data), "encrypt": encrypt}, &s), 201)
+	chunk := int(e.srv.cfg.ChunkMax)
+	for off := 0; off < len(data); off += chunk {
+		end := min(off+chunk, len(data))
+		e.expect(e.do("PATCH", "/v1/uploads/"+s.ID, data[off:end], nil, "Upload-Offset", fmt.Sprint(off)), 200)
+	}
+	s = e.waitUpload(s.ID)
+	if s.State != "done" || s.Entry == nil {
+		e.t.Fatalf("upload ended in %s: %s", s.State, s.Error)
+	}
+	return *s.Entry
+}
+
+func (e *env) get(url string, hdr ...string) (*http.Response, []byte) {
+	e.t.Helper()
+	req, _ := http.NewRequest("GET", url, nil)
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req) // no cookies: links must work alone
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp, b
+}
+
+func pattern(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i*7 + i/251)
+	}
+	return b
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// --- tests ---
+
+// Every operation in api/openapi.yaml has a registered handler and vice versa.
+func TestRoutesMatchSpec(t *testing.T) {
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Paths map[string]map[string]any `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	for p, ops := range spec.Paths {
+		for m := range ops {
+			if m == "parameters" {
+				continue
+			}
+			want[strings.ToUpper(m)+" "+p] = true
+		}
+	}
+	e := newEnv(t)
+	got := map[string]bool{}
+	for _, r := range e.srv.routes {
+		got[r] = true
+		if !want[r] {
+			t.Errorf("route %q is not in the spec", r)
+		}
+	}
+	for r := range want {
+		if !got[r] {
+			t.Errorf("spec operation %q has no handler", r)
+		}
+	}
+}
+
+func TestSetupLoginFlow(t *testing.T) {
+	e := newEnv(t)
+	var st map[string]any
+	e.expect(e.do("GET", "/v1/status", nil, &st), 200)
+	if st["setUp"] != false || st["encryption"] != "uninitialized" || st["authenticated"] != false {
+		t.Fatalf("status before setup = %v", st)
+	}
+	e.expect(e.do("GET", "/v1/mounts", nil, nil), 401)
+	e.expect(e.do("POST", "/v1/session", map[string]string{"password": testPassword}, nil), 409)
+
+	e.expect(e.do("POST", "/v1/setup", map[string]any{
+		"setupToken": "wrong", "password": testPassword, "passphrase": testPass,
+	}, nil), 403)
+	e.expect(e.do("POST", "/v1/setup", map[string]any{
+		"setupToken": testToken, "password": testPassword, "passphrase": testPassword,
+	}, nil), 400)
+	e.expect(e.do("POST", "/v1/setup", map[string]any{
+		"setupToken": testToken, "password": "short", "passphrase": testPass,
+	}, nil), 400)
+	kit := e.setUp()
+	e.expect(e.do("POST", "/v1/setup", map[string]any{
+		"setupToken": testToken, "password": testPassword, "passphrase": testPass,
+	}, nil), 409)
+
+	e.expect(e.do("GET", "/v1/status", nil, &st), 200)
+	if st["setUp"] != true || st["encryption"] != "unlocked" || st["authenticated"] != true || st["autoUnlock"] != true {
+		t.Fatalf("status after setup = %v", st)
+	}
+	var k2 struct{ RecoveryKit string }
+	e.expect(e.do("GET", "/v1/encryption/recovery-kit", nil, &k2), 200)
+	if k2.RecoveryKit != kit {
+		t.Fatal("recovery kit changed")
+	}
+
+	e.expect(e.do("DELETE", "/v1/session", nil, nil), 204)
+	e.expect(e.do("GET", "/v1/mounts", nil, nil), 401)
+	e.expect(e.do("POST", "/v1/session", map[string]string{"password": "nope nope nope"}, nil), 401)
+	e.expect(e.do("POST", "/v1/session", map[string]string{"password": testPassword}, nil), 204)
+	e.expect(e.do("GET", "/v1/mounts", nil, nil), 200)
+
+	// Lock / unlock.
+	e.expect(e.do("POST", "/v1/encryption/lock", nil, nil), 204)
+	e.expect(e.do("GET", "/v1/encryption/recovery-kit", nil, nil), 423)
+	e.expect(e.do("POST", "/v1/encryption/unlock", map[string]string{"passphrase": "wrong wrong wrong"}, nil), 401)
+	e.expect(e.do("POST", "/v1/encryption/unlock", map[string]string{"passphrase": testPass}, nil), 204)
+
+	// Passphrase change returns a new kit.
+	var k3 struct{ RecoveryKit string }
+	e.expect(e.do("PUT", "/v1/encryption/passphrase", map[string]string{
+		"oldPassphrase": testPass, "newPassphrase": "a brand new passphrase",
+	}, &k3), 200)
+	if k3.RecoveryKit == kit {
+		t.Fatal("kit unchanged after passphrase change")
+	}
+	e.expect(e.do("PUT", "/v1/encryption/auto-unlock", map[string]bool{"enabled": false}, nil), 204)
+	e.expect(e.do("GET", "/v1/status", nil, &st), 200)
+	if st["autoUnlock"] != false {
+		t.Fatalf("autoUnlock still on: %v", st)
+	}
+}
+
+func TestLoginRateLimited(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	for range 10 {
+		e.expect(e.do("POST", "/v1/session", map[string]string{"password": "wrong wrong wrong"}, nil), 401)
+	}
+	e.expect(e.do("POST", "/v1/session", map[string]string{"password": testPassword}, nil), 429)
+}
+
+func TestOriginAndCORS(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+
+	resp := e.do("POST", "/v1/fs/mkdir", map[string]string{"path": "/x"}, nil, "Origin", "https://evil.example")
+	e.expect(resp, 403)
+
+	req, _ := http.NewRequest("OPTIONS", e.ts.URL+"/v1/fs/mkdir", nil)
+	req.Header.Set("Origin", testOrigin)
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	pre, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pre.Body.Close()
+	if pre.StatusCode != 204 || pre.Header.Get("Access-Control-Allow-Origin") != testOrigin ||
+		pre.Header.Get("Access-Control-Allow-Credentials") != "true" {
+		t.Fatalf("preflight: %d %v", pre.StatusCode, pre.Header)
+	}
+
+	resp = e.do("GET", "/v1/status", nil, nil, "Origin", "https://evil.example")
+	e.expect(resp, 200)
+	if resp.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("CORS allowed a foreign origin")
+	}
+
+	// Form posts can't reach JSON endpoints.
+	e.expect(e.do("POST", "/v1/fs/mkdir", []byte("path=/x"), nil, "Content-Type", "application/x-www-form-urlencoded"), 400)
+}
+
+func TestFilesUploadDownloadConvert(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+
+	data := pattern(200_000) // several chunks and several crypto chunks
+	ent := e.upload("/disk/photos/a.bin", data, ptr(true))
+	if !ent.Encrypted || ent.Size != int64(len(data)) {
+		t.Fatalf("entry = %+v", ent)
+	}
+	sum := sha256.Sum256(data)
+	if ent.SHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatal("sha256 mismatch")
+	}
+	onDisk, _ := os.ReadFile(filepath.Join(e.dataDir, "photos", "a.bin"))
+	if !xzcrypt.IsEncrypted(onDisk) {
+		t.Fatal("stored file is not encrypted")
+	}
+
+	var list struct{ Entries []vfs.Entry }
+	e.expect(e.do("GET", "/v1/fs/list?path=/disk/photos", nil, &list), 200)
+	if len(list.Entries) != 1 || !list.Entries[0].Encrypted || list.Entries[0].Name != "a.bin" {
+		t.Fatalf("list = %+v", list.Entries)
+	}
+
+	// Signed link: whole file, ranges, no cookies needed.
+	var link struct{ URL string }
+	e.expect(e.do("POST", "/v1/fs/link", map[string]any{"path": "/disk/photos/a.bin"}, &link), 200)
+	resp, body := e.get(link.URL)
+	if resp.StatusCode != 200 || !bytes.Equal(body, data) {
+		t.Fatalf("download: %d, %d bytes", resp.StatusCode, len(body))
+	}
+	resp, body = e.get(link.URL, "Range", "bytes=70000-70009")
+	if resp.StatusCode != 206 || !bytes.Equal(body, data[70000:70010]) ||
+		resp.Header.Get("Content-Range") != fmt.Sprintf("bytes 70000-70009/%d", len(data)) {
+		t.Fatalf("range: %d %q", resp.StatusCode, resp.Header.Get("Content-Range"))
+	}
+	resp, body = e.get(link.URL, "Range", "bytes=-5")
+	if resp.StatusCode != 206 || !bytes.Equal(body, data[len(data)-5:]) {
+		t.Fatalf("suffix range: %d", resp.StatusCode)
+	}
+	resp, _ = e.get(link.URL, "Range", "bytes=999999999-")
+	if resp.StatusCode != 416 {
+		t.Fatalf("bad range: %d", resp.StatusCode)
+	}
+	tampered := link.URL[:len(link.URL)-2] + "AA"
+	if resp, _ = e.get(tampered); resp.StatusCode != 403 {
+		t.Fatalf("tampered link: %d", resp.StatusCode)
+	}
+
+	// Locked: encrypted downloads refuse, plain listing still works.
+	e.expect(e.do("POST", "/v1/encryption/lock", nil, nil), 204)
+	if resp, _ = e.get(link.URL); resp.StatusCode != 423 {
+		t.Fatalf("locked download: %d", resp.StatusCode)
+	}
+	e.expect(e.do("GET", "/v1/fs/list?path=/disk/photos", nil, nil), 200)
+	e.expect(e.do("POST", "/v1/uploads", map[string]any{"path": "/disk/x", "size": 1, "encrypt": true}, nil), 423)
+	e.expect(e.do("POST", "/v1/encryption/unlock", map[string]string{"passphrase": testPass}, nil), 204)
+
+	// Convert back to plain under the same name.
+	var conv vfs.Entry
+	e.expect(e.do("POST", "/v1/fs/convert", map[string]any{"path": "/disk/photos/a.bin", "encrypt": false}, &conv), 200)
+	onDisk, _ = os.ReadFile(filepath.Join(e.dataDir, "photos", "a.bin"))
+	if conv.Encrypted || !bytes.Equal(onDisk, data) {
+		t.Fatal("convert to plain failed")
+	}
+
+	// HTML is never served inline.
+	e.upload("/disk/page.html", []byte("<script>alert(1)</script>"), nil)
+	e.expect(e.do("POST", "/v1/fs/link", map[string]any{"path": "/disk/page.html"}, &link), 200)
+	resp, _ = e.get(link.URL)
+	if !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment") ||
+		resp.Header.Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("html served as %q / %q", resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"))
+	}
+
+	// Empty file finalises on create.
+	var s sessionResp
+	e.expect(e.do("POST", "/v1/uploads", map[string]any{"path": "/disk/empty", "size": 0}, &s), 201)
+	if s = e.waitUpload(s.ID); s.State != "done" || s.Entry.Size != 0 {
+		t.Fatalf("empty upload: %+v", s)
+	}
+
+	// Move, mkdir, delete, stat.
+	e.expect(e.do("POST", "/v1/fs/mkdir", map[string]string{"path": "/disk/docs"}, nil), 204)
+	e.expect(e.do("POST", "/v1/fs/move", map[string]string{"from": "/disk/photos/a.bin", "to": "/disk/docs/b.bin"}, nil), 204)
+	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/photos/a.bin", nil, nil), 404)
+	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/docs/b.bin", nil, nil), 200)
+	e.expect(e.do("POST", "/v1/fs/delete", map[string]string{"path": "/disk/docs"}, nil), 204)
+	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/docs", nil, nil), 404)
+	e.expect(e.do("GET", "/v1/fs/list?path=/disk/../etc", nil, nil), 400)
+}
+
+func TestPolicyAndMounts(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	e.expect(e.do("POST", "/v1/mounts", map[string]any{"name": "disk", "type": "local", "root": e.dataDir}, nil), 409)
+	e.expect(e.do("POST", "/v1/mounts", map[string]any{"name": "bad/name", "type": "local", "root": e.dataDir}, nil), 400)
+
+	var pol map[string]any
+	e.expect(e.do("GET", "/v1/fs/policy?path=/disk", nil, &pol), 200)
+	if pol["encrypt"] != false || pol["source"] != "default" {
+		t.Fatalf("policy = %v", pol)
+	}
+	e.expect(e.do("POST", "/v1/fs/mkdir", map[string]string{"path": "/disk/private"}, nil), 204)
+	e.expect(e.do("PUT", "/v1/fs/policy", map[string]any{"path": "/disk/private", "encrypt": true}, nil), 204)
+	e.expect(e.do("GET", "/v1/fs/policy?path=/disk/private/sub", nil, &pol), 200)
+	if pol["encrypt"] != true || pol["source"] != "folder" || pol["from"] != "/disk/private" {
+		t.Fatalf("policy = %v", pol)
+	}
+	if ent := e.upload("/disk/private/x.txt", []byte("secret"), nil); !ent.Encrypted {
+		t.Fatal("folder policy not applied")
+	}
+	if ent := e.upload("/disk/private/y.txt", []byte("plain"), ptr(false)); ent.Encrypted {
+		t.Fatal("explicit choice not applied")
+	}
+	e.expect(e.do("PUT", "/v1/fs/policy", map[string]any{"path": "/disk/private", "encrypt": nil}, nil), 204)
+
+	var m mountJSON
+	e.expect(e.do("PATCH", "/v1/mounts/disk", map[string]any{"encryptDefault": true}, &m), 200)
+	if !m.EncryptDefault || !m.Available {
+		t.Fatalf("mount = %+v", m)
+	}
+	if ent := e.upload("/disk/z.txt", []byte("z"), nil); !ent.Encrypted {
+		t.Fatal("mount default not applied")
+	}
+	var ms []mountJSON
+	e.expect(e.do("GET", "/v1/mounts", nil, &ms), 200)
+	if len(ms) != 1 {
+		t.Fatalf("mounts = %+v", ms)
+	}
+	e.expect(e.do("DELETE", "/v1/mounts/disk", nil, nil), 204)
+	e.expect(e.do("DELETE", "/v1/mounts/disk", nil, nil), 404)
+	if _, err := os.Stat(filepath.Join(e.dataDir, "z.txt")); err != nil {
+		t.Fatal("detaching a mount touched files")
+	}
+}
+
+func TestUploadResumeAndErrors(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	data := pattern(100_000)
+	sum := sha256.Sum256(data)
+
+	var s sessionResp
+	e.expect(e.do("POST", "/v1/uploads", map[string]any{
+		"path": "/disk/r.bin", "size": len(data), "sha256": hex.EncodeToString(sum[:]),
+	}, &s), 201)
+	id := s.ID
+	e.expect(e.do("PATCH", "/v1/uploads/"+id, data[:1000], nil, "Upload-Offset", "0"), 200)
+	// Wrong offset → 409 with the real offset.
+	resp := e.do("PATCH", "/v1/uploads/"+id, data[5:10], &s, "Upload-Offset", "5")
+	e.expect(resp, 409)
+	if s.Offset != 1000 || resp.Header.Get("Upload-Offset") != "1000" {
+		t.Fatalf("offset = %d", s.Offset)
+	}
+	// Chunk bigger than chunkMax → 413.
+	e.expect(e.do("PATCH", "/v1/uploads/"+id, data[1000:], nil, "Upload-Offset", "1000"), 413)
+	e.expect(e.do("PATCH", "/v1/uploads/"+id, data[1000:2000], nil, "Upload-Offset", "1000", "Content-Type", "text/plain"), 400)
+
+	// Restart the server: the session and its offset survive.
+	e.ts.Close()
+	e2 := startEnv(t, e.dir)
+	e2.c = e.c
+	e.expect(e2.do("GET", "/v1/uploads/"+id, nil, &s), 200)
+	if s.Offset != 1000 || s.State != "receiving" {
+		t.Fatalf("after restart: %+v", s)
+	}
+	e2.expect(e2.do("PATCH", "/v1/uploads/"+id, data[1000:60000], nil, "Upload-Offset", "1000"), 200)
+	e2.expect(e2.do("PATCH", "/v1/uploads/"+id, data[60000:], nil, "Upload-Offset", "60000"), 200)
+	if s = e2.waitUpload(id); s.State != "done" {
+		t.Fatalf("state = %+v", s)
+	}
+	got, _ := os.ReadFile(filepath.Join(e.dataDir, "r.bin"))
+	if !bytes.Equal(got, data) {
+		t.Fatal("content mismatch")
+	}
+
+	// A wrong sha256 sends the session back to offset 0.
+	e2.expect(e2.do("POST", "/v1/uploads", map[string]any{
+		"path": "/disk/bad.bin", "size": 3, "sha256": strings.Repeat("0", 64),
+	}, &s), 201)
+	e2.expect(e2.do("PATCH", "/v1/uploads/"+s.ID, []byte("abc"), nil, "Upload-Offset", "0"), 200)
+	if s = e2.waitUpload(s.ID); s.State != "receiving" || s.Offset != 0 || s.Error == "" {
+		t.Fatalf("hash mismatch: %+v", s)
+	}
+	if _, err := os.Stat(filepath.Join(e.dataDir, "bad.bin")); err == nil {
+		t.Fatal("file with a bad hash was stored")
+	}
+	e2.expect(e2.do("DELETE", "/v1/uploads/"+s.ID, nil, nil), 204)
+	e2.expect(e2.do("GET", "/v1/uploads/"+s.ID, nil, nil), 404)
+	e2.expect(e2.do("GET", "/v1/uploads/../../etc", nil, nil), 404)
+}
+
+func TestUploadFailedFinalizeRetries(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	var s sessionResp
+	e.expect(e.do("POST", "/v1/uploads", map[string]any{"path": "/disk/l.bin", "size": 4, "encrypt": true}, &s), 201)
+	e.expect(e.do("POST", "/v1/encryption/lock", nil, nil), 204)
+	e.expect(e.do("PATCH", "/v1/uploads/"+s.ID, []byte("data"), nil, "Upload-Offset", "0"), 200)
+	if s = e.waitUpload(s.ID); s.State != "failed" {
+		t.Fatalf("state = %+v", s)
+	}
+	e.expect(e.do("POST", "/v1/encryption/unlock", map[string]string{"passphrase": testPass}, nil), 204)
+	e.expect(e.do("PATCH", "/v1/uploads/"+s.ID, []byte{}, nil, "Upload-Offset", "4"), 200)
+	if s = e.waitUpload(s.ID); s.State != "done" || !s.Entry.Encrypted {
+		t.Fatalf("retry: %+v", s)
+	}
+}
+
+func TestUploadWebSocket(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	data := pattern(150_000)
+	var s sessionResp
+	e.expect(e.do("POST", "/v1/uploads", map[string]any{"path": "/disk/ws.bin", "size": len(data), "encrypt": true}, &s), 201)
+
+	wsURL := "ws" + strings.TrimPrefix(e.ts.URL, "http") + "/v1/uploads/" + s.ID + "/ws"
+	dial := func(origin string) (*websocket.Conn, *http.Response, error) {
+		h := http.Header{}
+		if origin != "" {
+			h.Set("Origin", origin)
+		}
+		return websocket.Dial(e.ctx, wsURL, &websocket.DialOptions{HTTPClient: e.c, HTTPHeader: h})
+	}
+	read := func(c *websocket.Conn) wsMsg {
+		t.Helper()
+		_, raw, err := c.Read(e.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m wsMsg
+		json.Unmarshal(raw, &m)
+		return m
+	}
+
+	if _, resp, err := dial("https://evil.example"); err == nil || resp == nil || resp.StatusCode != 403 {
+		t.Fatalf("foreign origin accepted: %v", err)
+	}
+
+	// First connection sends 40000 bytes, then drops.
+	c, _, err := dial(testOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := read(c); m.Offset == nil || *m.Offset != 0 {
+		t.Fatalf("first ack = %+v", m)
+	}
+	c.Write(e.ctx, websocket.MessageBinary, data[:40000])
+	if m := read(c); *m.Offset != 40000 {
+		t.Fatalf("ack = %+v", m)
+	}
+	c.CloseNow()
+
+	// Wait for the server to release the session, then resume.
+	var c2 *websocket.Conn
+	for i := 0; ; i++ {
+		c2, _, err = dial(testOrigin)
+		if err == nil {
+			break
+		}
+		if i > 200 {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	m := read(c2)
+	if *m.Offset != 40000 {
+		t.Fatalf("resume offset = %+v", m)
+	}
+	for off := 40000; off < len(data); off += 50000 {
+		c2.Write(e.ctx, websocket.MessageBinary, data[off:min(off+50000, len(data))])
+		if m = read(c2); m.Offset == nil {
+			t.Fatalf("ack = %+v", m)
+		}
+	}
+	for {
+		m = read(c2)
+		if m.State == "finalizing" {
+			continue
+		}
+		break
+	}
+	if !m.Done || m.Entry == nil || !m.Entry.Encrypted || m.Entry.Size != int64(len(data)) {
+		t.Fatalf("final = %+v", m)
+	}
+	c2.CloseNow()
+
+	var link struct{ URL string }
+	e.expect(e.do("POST", "/v1/fs/link", map[string]any{"path": "/disk/ws.bin"}, &link), 200)
+	if _, body := e.get(link.URL); !bytes.Equal(body, data) {
+		t.Fatal("ws upload content mismatch")
+	}
+}
+
+func TestParseRange(t *testing.T) {
+	cases := []struct {
+		hdr         string
+		size        int64
+		off, n      int64
+		partial, ok bool
+	}{
+		{"", 100, 0, 100, false, true},
+		{"bytes=0-9", 100, 0, 10, true, true},
+		{"bytes=90-", 100, 90, 10, true, true},
+		{"bytes=90-1000", 100, 90, 10, true, true},
+		{"bytes=-10", 100, 90, 10, true, true},
+		{"bytes=-1000", 100, 0, 100, true, true},
+		{"bytes=100-", 100, 0, 0, false, false},
+		{"bytes=-0", 100, 0, 0, false, false},
+		{"bytes=5-2", 100, 0, 100, false, true},
+		{"bytes=0-1,5-6", 100, 0, 100, false, true},
+		{"items=0-1", 100, 0, 100, false, true},
+		{"bytes=0-", 0, 0, 0, false, true},
+	}
+	for _, c := range cases {
+		off, n, partial, ok := parseRange(c.hdr, c.size)
+		if off != c.off || n != c.n || partial != c.partial || ok != c.ok {
+			t.Errorf("parseRange(%q, %d) = %d,%d,%v,%v; want %d,%d,%v,%v",
+				c.hdr, c.size, off, n, partial, ok, c.off, c.n, c.partial, c.ok)
+		}
+	}
+}
+
+func TestPasswordHash(t *testing.T) {
+	h, err := hashPassword("hunter2hunter2", testArgon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !checkPassword("hunter2hunter2", h) || checkPassword("hunter2hunter3", h) {
+		t.Fatal("password check wrong")
+	}
+	bad := append([]byte{}, h...)
+	bad[3] = 0 // time = 0
+	bad[0], bad[1], bad[2] = 0, 0, 0
+	if checkPassword("hunter2hunter2", bad) || checkPassword("x", h[:10]) {
+		t.Fatal("accepted a malformed hash")
+	}
+}

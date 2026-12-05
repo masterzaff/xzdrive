@@ -9,7 +9,9 @@ package keys
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -340,6 +342,14 @@ func (m *Manager) KEK() (*xzcrypt.KEK, error) {
 // SealSecret seals a value (e.g. backend credentials) with the server secret.
 func (m *Manager) SealSecret(plain []byte, context string) ([]byte, error) {
 	return xzcrypt.SealBlob(m.serverKey, plain, []byte(context))
+}
+
+// MACKey derives a purpose-specific 32-byte key from the server secret
+// (e.g. for signing download links).
+func (m *Manager) MACKey(purpose string) []byte {
+	h := hmac.New(sha256.New, m.serverKey)
+	h.Write([]byte("xzdrive mac key: " + purpose))
+	return h.Sum(nil)
 }
 
 // OpenSecret reverses SealSecret.

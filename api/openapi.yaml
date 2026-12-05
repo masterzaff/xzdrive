@@ -40,6 +40,8 @@ paths:
         Creates the login password and the master key. Returns the recovery
         kit, which the client must make the user save before continuing.
         Pass `recoveryKit` to restore an existing master key instead.
+        `setupToken` is printed in the server log on first start (or set via
+        XZD_SETUP_TOKEN), so nobody else can claim a fresh server.
       requestBody:
         required: true
         content:
@@ -51,7 +53,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RecoveryKit" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
 
   /v1/session:
     post:
@@ -384,10 +389,12 @@ paths:
         a disconnect, `GET /v1/uploads/{id}` returns the committed offset to
         resume from. The file appears at `path` only when all bytes arrived.
 
-        WebSocket protocol: client sends binary frames of file data in order,
-        starting at the committed offset. The server replies with text frames
-        `{"offset": n}` after each commit and `{"done": true, "entry": {...}}`
-        or `{"error": "..."}` at the end.
+        Once all bytes arrived the session is `finalizing` (encrypting and
+        uploading to the provider, in the background), then `done` with
+        `entry`, or `failed` with `error`. Retry a failed one by sending an
+        empty PATCH at `Upload-Offset: size` (or reconnecting the WebSocket).
+        If `sha256` was given and doesn't match, the session goes back to
+        `receiving` at offset 0 with `error` set.
       requestBody:
         required: true
         content:
@@ -442,10 +449,33 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/UploadSession" }
+        "413":
+          description: Chunk larger than `chunkMax` or the bytes left. Bytes up to the limit are kept; check `GET` for the offset.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
     delete:
       operationId: cancelUpload
       responses:
         "204": { description: Cancelled. }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/uploads/{id}/ws:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: uploadWebSocket
+      summary: WebSocket upload transport.
+      description: |
+        The client sends binary frames of file data in order (each at most
+        `chunkMax` bytes), starting at the committed offset. The server sends
+        text frames: `{"offset": n}` on connect and after each committed
+        frame, `{"state": "finalizing"}` as a keepalive while finalising, and
+        finally `{"done": true, "entry": {...}}` or `{"error": "..."}`.
+        If the socket drops, reconnect and continue from the last offset.
+      responses:
+        "101": { description: Switching to WebSocket. }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
 components:
   securitySchemes:
@@ -485,8 +515,9 @@ components:
         version: { type: string }
     SetupRequest:
       type: object
-      required: [password, passphrase]
+      required: [setupToken, password, passphrase]
       properties:
+        setupToken: { type: string, description: From the server log on first start. }
         password: { type: string, minLength: 12, description: Login password. }
         passphrase: { type: string, minLength: 12, description: Encryption passphrase (seals the master key). }
         autoUnlock: { type: boolean, default: true }
@@ -542,7 +573,7 @@ components:
         from: { type: string, description: Folder or mount the setting comes from. }
     UploadSession:
       type: object
-      required: [id, path, size, offset, chunkMax, encrypt]
+      required: [id, path, size, offset, chunkMax, encrypt, state]
       properties:
         id: { type: string }
         path: { type: string }
@@ -551,4 +582,6 @@ components:
         chunkMax: { type: integer, format: int64, description: Max bytes per PATCH (kept under proxy body limits). }
         encrypt: { type: boolean }
         expiresAt: { type: string, format: date-time }
+        state: { type: string, enum: [receiving, finalizing, done, failed] }
+        error: { type: string }
         entry: { $ref: "#/components/schemas/Entry" }

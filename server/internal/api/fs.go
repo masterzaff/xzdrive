@@ -1,0 +1,427 @@
+package api
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"xzdrive/internal/vfs"
+)
+
+// --- mounts ---
+
+type mountJSON struct {
+	Name           string `json:"name"`
+	Type           string `json:"type"`
+	Root           string `json:"root"`
+	EncryptDefault bool   `json:"encryptDefault"`
+	Available      bool   `json:"available"`
+	Error          string `json:"error,omitempty"`
+}
+
+func toMountJSON(m *vfs.Mount) mountJSON {
+	j := mountJSON{Name: m.Name, Type: m.Type, Root: m.Root, EncryptDefault: m.EncryptDefault, Available: m.Err == nil}
+	if m.Err != nil {
+		j.Error = m.Err.Error()
+	}
+	return j
+}
+
+func (s *Server) findMount(name string) (*vfs.Mount, error) {
+	for _, m := range s.vfs.Mounts() {
+		if m.Name == name {
+			return m, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: mount %q", vfs.ErrNotFound, name)
+}
+
+func (s *Server) listMounts(w http.ResponseWriter, r *http.Request) {
+	out := []mountJSON{}
+	for _, m := range s.vfs.Mounts() {
+		out = append(out, toMountJSON(m))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) createMount(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name           string            `json:"name"`
+		Type           string            `json:"type"`
+		Root           string            `json:"root"`
+		Options        map[string]string `json:"options"`
+		EncryptDefault bool              `json:"encryptDefault"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	m, err := s.vfs.CreateMount(r.Context(), vfs.MountConfig{
+		Name: req.Name, Type: req.Type, Root: req.Root, Options: req.Options, EncryptDefault: req.EncryptDefault,
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toMountJSON(m))
+}
+
+func (s *Server) updateMount(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		EncryptDefault *bool `json:"encryptDefault"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	name := r.PathValue("name")
+	if req.EncryptDefault != nil {
+		if err := s.vfs.SetMountEncryptDefault(r.Context(), name, *req.EncryptDefault); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	m, err := s.findMount(name)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toMountJSON(m))
+}
+
+func (s *Server) deleteMount(w http.ResponseWriter, r *http.Request) {
+	if err := s.vfs.DeleteMount(r.Context(), r.PathValue("name")); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- fs ---
+
+func queryPath(r *http.Request) (string, error) {
+	p := r.URL.Query().Get("path")
+	if p == "" {
+		return "", badRequest("missing path")
+	}
+	return p, nil
+}
+
+func (s *Server) listDir(w http.ResponseWriter, r *http.Request) {
+	p, err := queryPath(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	entries, err := s.vfs.List(r.Context(), p)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if entries == nil {
+		entries = []vfs.Entry{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+}
+
+func (s *Server) stat(w http.ResponseWriter, r *http.Request) {
+	p, err := queryPath(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	e, err := s.vfs.Stat(r.Context(), p)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+type pathReq struct {
+	Path string `json:"path"`
+}
+
+// pathOp handles the {path}-only POST endpoints.
+func (s *Server) pathOp(w http.ResponseWriter, r *http.Request, op func(p string) error) {
+	var req pathReq
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if req.Path == "" {
+		s.fail(w, r, badRequest("missing path"))
+		return
+	}
+	if err := op(req.Path); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) mkdir(w http.ResponseWriter, r *http.Request) {
+	s.pathOp(w, r, func(p string) error { return s.vfs.Mkdir(r.Context(), p) })
+}
+
+func (s *Server) deletePath(w http.ResponseWriter, r *http.Request) {
+	s.pathOp(w, r, func(p string) error { return s.vfs.Delete(r.Context(), p) })
+}
+
+func (s *Server) move(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if req.From == "" || req.To == "" {
+		s.fail(w, r, badRequest("from and to are required"))
+		return
+	}
+	if err := s.vfs.Move(r.Context(), req.From, req.To); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) getPolicy(w http.ResponseWriter, r *http.Request) {
+	p, err := queryPath(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	enc, src, from, err := s.vfs.EffectivePolicy(r.Context(), p)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := map[string]any{"encrypt": enc, "source": src}
+	if from != "" {
+		out["from"] = from
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) setPolicy(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path    string `json:"path"`
+		Encrypt *bool  `json:"encrypt"` // null clears
+	}
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.vfs.SetDirPolicy(r.Context(), req.Path, req.Encrypt); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) convert(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path    string `json:"path"`
+		Encrypt bool   `json:"encrypt"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	e, err := s.vfs.Convert(r.Context(), req.Path, req.Encrypt)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+// --- signed links ---
+
+type linkClaims struct {
+	Path     string `json:"p"`
+	Download bool   `json:"d,omitempty"`
+	Expires  int64  `json:"e"`
+}
+
+func (s *Server) signLink(c linkClaims) string {
+	payload, _ := json.Marshal(c)
+	mac := hmac.New(sha256.New, s.linkKey)
+	mac.Write(payload)
+	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) verifyLink(tok string) (linkClaims, bool) {
+	var c linkClaims
+	p64, m64, ok := strings.Cut(tok, ".")
+	if !ok {
+		return c, false
+	}
+	payload, err1 := base64.RawURLEncoding.DecodeString(p64)
+	sig, err2 := base64.RawURLEncoding.DecodeString(m64)
+	if err1 != nil || err2 != nil {
+		return c, false
+	}
+	mac := hmac.New(sha256.New, s.linkKey)
+	mac.Write(payload)
+	if !hmac.Equal(sig, mac.Sum(nil)) {
+		return c, false
+	}
+	if json.Unmarshal(payload, &c) != nil || time.Now().Unix() > c.Expires {
+		return c, false
+	}
+	return c, true
+}
+
+func (s *Server) createLink(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path     string `json:"path"`
+		Download bool   `json:"download"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	e, err := s.vfs.Stat(r.Context(), req.Path)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if e.IsDir {
+		s.fail(w, r, badRequest("folders can't be downloaded"))
+		return
+	}
+	exp := time.Now().Add(s.cfg.LinkTTL).Truncate(time.Second)
+	tok := s.signLink(linkClaims{Path: e.Path, Download: req.Download, Expires: exp.Unix()})
+	writeJSON(w, http.StatusOK, map[string]any{"url": s.cfg.PublicURL + "/dl/" + tok, "expiresAt": exp.UTC()})
+}
+
+// Types a browser could execute or render as a page are never shown inline.
+var activeTypes = []string{"text/html", "image/svg+xml", "text/xml", "application/xml",
+	"application/xhtml+xml", "text/javascript", "application/javascript"}
+
+func (s *Server) download(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.verifyLink(r.PathValue("token"))
+	if !ok {
+		writeErr(w, http.StatusForbidden, "unauthorized", "link is invalid or expired")
+		return
+	}
+	ctx := r.Context()
+	e, err := s.vfs.Stat(ctx, c.Path)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if e.IsDir {
+		s.fail(w, r, badRequest("not a file"))
+		return
+	}
+
+	ctype := mime.TypeByExtension(path.Ext(e.Name))
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	base, _, _ := mime.ParseMediaType(ctype)
+	disp := "inline"
+	if c.Download {
+		disp = "attachment"
+	}
+	for _, t := range activeTypes {
+		if base == t {
+			disp, ctype = "attachment", "application/octet-stream"
+		}
+	}
+	h := w.Header()
+	h.Set("Content-Type", ctype)
+	h.Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": e.Name}))
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "private, max-age=3600")
+	h.Set("Accept-Ranges", "bytes")
+	h.Set("Last-Modified", e.ModTime.UTC().Format(http.TimeFormat))
+
+	off, n, partial, ok := parseRange(r.Header.Get("Range"), e.Size)
+	if !ok {
+		h.Set("Content-Range", fmt.Sprintf("bytes */%d", e.Size))
+		writeErr(w, http.StatusRequestedRangeNotSatisfiable, "bad_request", "unsatisfiable range")
+		return
+	}
+	status := http.StatusOK
+	if partial {
+		status = http.StatusPartialContent
+		h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, off+n-1, e.Size))
+	}
+	h.Set("Content-Length", strconv.FormatInt(n, 10))
+	if r.Method == http.MethodHead || n == 0 {
+		w.WriteHeader(status)
+		return
+	}
+	rc, _, err := s.vfs.Open(ctx, c.Path, off, n)
+	if err != nil {
+		h.Del("Content-Range")
+		h.Del("Content-Length")
+		h.Set("Content-Type", "application/json")
+		h.Del("Content-Disposition")
+		s.fail(w, r, err)
+		return
+	}
+	defer rc.Close()
+	w.WriteHeader(status)
+	if _, err := io.Copy(w, rc); err != nil && ctx.Err() == nil {
+		// Headers are gone; the client sees a short body.
+		s.log.Warn("download interrupted", "path", c.Path, "err", err)
+	}
+}
+
+// parseRange handles a single "bytes=" range. Multiple ranges or malformed
+// headers fall back to the whole file, as RFC 9110 allows.
+func parseRange(hdr string, size int64) (off, n int64, partial, ok bool) {
+	spec, found := strings.CutPrefix(hdr, "bytes=")
+	if !found || strings.Contains(spec, ",") || size == 0 {
+		return 0, size, false, true
+	}
+	a, b, found := strings.Cut(strings.TrimSpace(spec), "-")
+	if !found {
+		return 0, size, false, true
+	}
+	if a == "" { // suffix: last b bytes
+		k, err := strconv.ParseInt(b, 10, 64)
+		if err != nil || k < 0 {
+			return 0, size, false, true
+		}
+		if k == 0 {
+			return 0, 0, false, false
+		}
+		k = min(k, size)
+		return size - k, k, true, true
+	}
+	start, err := strconv.ParseInt(a, 10, 64)
+	if err != nil || start < 0 {
+		return 0, size, false, true
+	}
+	if start >= size {
+		return 0, 0, false, false
+	}
+	end := size - 1
+	if b != "" {
+		e, err := strconv.ParseInt(b, 10, 64)
+		if err != nil || e < start {
+			return 0, size, false, true
+		}
+		end = min(e, size-1)
+	}
+	return start, end - start + 1, true, true
+}

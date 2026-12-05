@@ -1,0 +1,154 @@
+// Command xzdrive runs the xzdrive API server.
+//
+// Configuration is by environment variable:
+//
+//	XZD_ADDR               listen address (default ":8080")
+//	XZD_DATA_DIR           database and upload staging (default "./data")
+//	XZD_KEY_DIR            server.key and kek.key (default "$XZD_DATA_DIR/keys");
+//	                       keep it out of backups that leave the machine
+//	XZD_STAGING_DIR        partial uploads (default "$XZD_DATA_DIR/staging")
+//	XZD_PUBLIC_URL         external API base URL, e.g. "https://api.example.com"
+//	XZD_ALLOWED_ORIGINS    comma-separated web app origins
+//	XZD_COOKIE_SECURE      "false" to allow plain-HTTP cookies (local dev only)
+//	XZD_SETUP_TOKEN        first-run setup token (random and logged if unset)
+//	XZD_TRUSTED_IP_HEADER  client IP header from a trusted proxy, e.g. "CF-Connecting-IP"
+//	XZD_CHUNK_MAX          max upload chunk in bytes (default 32 MiB)
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"xzdrive/internal/api"
+	"xzdrive/internal/keys"
+	"xzdrive/internal/store"
+	"xzdrive/internal/vfs"
+	"xzdrive/internal/xzcrypt"
+)
+
+var version = "dev"
+
+func main() {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := run(log); err != nil {
+		log.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func env(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+func run(log *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	dataDir := env("XZD_DATA_DIR", "./data")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
+	cfg := api.Config{
+		PublicURL:       env("XZD_PUBLIC_URL", "http://localhost:8080"),
+		CookieSecure:    env("XZD_COOKIE_SECURE", "true") != "false",
+		StagingDir:      env("XZD_STAGING_DIR", filepath.Join(dataDir, "staging")),
+		SetupToken:      os.Getenv("XZD_SETUP_TOKEN"),
+		TrustedIPHeader: os.Getenv("XZD_TRUSTED_IP_HEADER"),
+		Argon:           xzcrypt.DefaultArgon2,
+		Version:         version,
+		Logger:          log,
+	}
+	for _, o := range strings.Split(os.Getenv("XZD_ALLOWED_ORIGINS"), ",") {
+		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
+			cfg.AllowedOrigins = append(cfg.AllowedOrigins, o)
+		}
+	}
+	if v := os.Getenv("XZD_CHUNK_MAX"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("XZD_CHUNK_MAX: invalid value %q", v)
+		}
+		cfg.ChunkMax = n
+	}
+
+	st, err := store.Open(filepath.Join(dataDir, "xzdrive.sqlite"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	km, err := keys.New(ctx, st, env("XZD_KEY_DIR", filepath.Join(dataDir, "keys")), xzcrypt.DefaultArgon2)
+	if err != nil {
+		return err
+	}
+	v := vfs.New(st, km)
+	if err := v.LoadMounts(ctx); err != nil {
+		return err
+	}
+	for _, m := range v.Mounts() {
+		if m.Err != nil {
+			log.Warn("mount unavailable", "mount", m.Name, "err", m.Err)
+		}
+	}
+
+	if _, err := st.GetMeta(ctx, "login.hash"); errors.Is(err, store.ErrNotFound) && cfg.SetupToken == "" {
+		raw := make([]byte, 16)
+		rand.Read(raw)
+		cfg.SetupToken = hex.EncodeToString(raw)
+		log.Info("not set up yet; use this setup token in the web app", "setupToken", cfg.SetupToken)
+	}
+
+	srv, err := api.New(ctx, cfg, st, km, v)
+	if err != nil {
+		return err
+	}
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := st.PruneSessions(ctx); err != nil {
+					log.Warn("pruning sessions", "err", err)
+				}
+			}
+		}
+	}()
+
+	hs := &http.Server{
+		Addr:              env("XZD_ADDR", ":8080"),
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// No read/write timeouts: downloads stream and uploads are long-lived.
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- hs.ListenAndServe() }()
+	log.Info("listening", "addr", hs.Addr, "publicURL", cfg.PublicURL, "origins", cfg.AllowedOrigins, "version", version)
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return hs.Shutdown(sctx)
+}

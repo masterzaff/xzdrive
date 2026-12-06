@@ -31,14 +31,14 @@ import {
 import { ContextMenu, DropdownMenu } from 'radix-ui'
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { API_URL, api, errorMessage, unwrap, type Entry } from '../api/client'
+import { api, errorMessage, unwrap, type Entry } from '../api/client'
 import { BulkMenuItems } from '../components/BulkMenu'
 import { useBulkActions } from '../lib/bulk'
 import { EntryMenuItems } from '../components/EntryMenu'
 import { MountIcon } from '../components/Nav'
-import { openFile } from '../lib/actions'
 import { clearClip, useClip } from '../lib/clipboard'
 import { useConverting, type ConvertState } from '../lib/jobs'
+import { thumbUrl } from '../lib/preview'
 import { ConvertBadge } from '../components/ConvertBadge'
 import { useOpenDialog, type DuplicateGroup } from '../lib/dialogs'
 import { setDragPaths, useDropTarget } from '../lib/dnd'
@@ -63,12 +63,6 @@ function loadView(): View {
 }
 
 const IMAGE_RE = /\.(jpe?g|png|gif|webp)$/i
-
-/** Server-made preview URL; the version makes the browser cache safe. */
-function thumbUrl(e: Entry, size: number) {
-  const q = new URLSearchParams({ path: e.path, size: String(size), v: e.version ?? '' })
-  return `${API_URL}/v1/fs/thumb?${q}`
-}
 
 const EMPTY: ReadonlySet<string> = new Set()
 
@@ -160,7 +154,10 @@ export function FilesPage({ path }: { path: string }) {
 
   const open = (e: Entry) => {
     if (e.isDir) navigate({ to: '/files/$', params: { _splat: toSplat(e.path) } })
-    else if (!(e.encrypted && locked)) openFile(e.path, false)
+    else {
+      const files = entries.filter((x) => !x.isDir)
+      openDialog({ kind: 'preview', items: files, index: Math.max(0, files.findIndex((x) => x.path === e.path)) })
+    }
   }
   const paste = () => {
     if (!clip.paths.length || atRoot) return

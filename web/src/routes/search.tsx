@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Search } from 'lucide-react'
 import { api, errorMessage, unwrap } from '../api/client'
+import { useOpenDialog } from '../lib/dialogs'
 import { Spinner } from '../lib/ui'
 import { SearchBox } from '../components/SearchBox'
 import { EntryIcon } from './files'
@@ -18,6 +19,8 @@ export function SearchPage({ q }: { q: string }) {
     placeholderData: keepPreviousData,
   })
   const hits = res.data?.results ?? []
+  const files = hits.filter((h) => !h.isDir)
+  const openDialog = useOpenDialog()
 
   return (
     <div className="mx-auto max-w-6xl px-4 pt-6 pb-10 sm:px-6">
@@ -50,12 +53,15 @@ export function SearchPage({ q }: { q: string }) {
       {hits.length > 0 && (
         <ul className="overflow-hidden rounded-lg border border-line">
           {hits.map((h) => {
-            const target = h.isDir ? h.path : parentOf(h.path)
             return (
               <li key={h.path} className="border-b border-line last:border-b-0">
                 <button
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-hover"
-                  onClick={() => navigate({ to: '/files/$', params: { _splat: target.slice(1) } })}
+                  onClick={() =>
+                    h.isDir
+                      ? navigate({ to: '/files/$', params: { _splat: h.path.slice(1) } })
+                      : openDialog({ kind: 'preview', items: files, index: files.indexOf(h) })
+                  }
                 >
                   <EntryIcon entry={h} />
                   <span className="min-w-0 flex-1">

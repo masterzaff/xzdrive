@@ -435,6 +435,18 @@ func TestFilesUploadDownloadConvert(t *testing.T) {
 		resp.Header.Get("Content-Type") != "application/octet-stream" {
 		t.Fatalf("html served as %q / %q", resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"))
 	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") || !strings.Contains(csp, "frame-ancestors "+testOrigin) {
+		t.Fatalf("html CSP %q", csp)
+	}
+
+	// PDFs show inline (for the in-app viewer) without the sandbox Chrome refuses.
+	e.upload("/disk/doc.pdf", []byte("%PDF-1.4"), nil)
+	e.expect(e.do("POST", "/v1/fs/link", map[string]any{"path": "/disk/doc.pdf"}, &link), 200)
+	resp, _ = e.get(link.URL)
+	if csp := resp.Header.Get("Content-Security-Policy"); strings.Contains(csp, "sandbox") || !strings.Contains(csp, "frame-ancestors") ||
+		!strings.HasPrefix(resp.Header.Get("Content-Disposition"), "inline") {
+		t.Fatalf("pdf served with CSP %q, disposition %q", csp, resp.Header.Get("Content-Disposition"))
+	}
 
 	// Empty file finalises on create.
 	var s sessionResp

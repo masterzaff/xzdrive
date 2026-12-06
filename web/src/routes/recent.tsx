@@ -1,7 +1,8 @@
 import { Link } from '@tanstack/react-router'
 import { Clock } from 'lucide-react'
 import { errorMessage } from '../api/client'
-import { openFile, parentOf } from '../lib/actions'
+import { parentOf } from '../lib/actions'
+import { useOpenDialog } from '../lib/dialogs'
 import { formatDate, formatShortDate } from '../lib/format'
 import { useClearRecent, useRecent } from '../lib/shortcuts'
 import { Button, Spinner } from '../lib/ui'
@@ -10,6 +11,7 @@ import { EntryIcon } from './files'
 export function RecentPage() {
   const list = useRecent()
   const clear = useClearRecent()
+  const openDialog = useOpenDialog()
   const items = list.data ?? []
 
   return (
@@ -60,7 +62,7 @@ export function RecentPage() {
                       <td className={`${cell} pl-4`}>
                         <button
                           type="button"
-                          onClick={() => openFile(r.path, false)}
+                          onClick={() => openDialog({ kind: 'preview', items: [{ path: r.path, name: r.name }], index: 0 })}
                           className="flex w-full min-w-0 items-center gap-3 text-left hover:underline"
                           title={`Open ${r.name}`}
                         >

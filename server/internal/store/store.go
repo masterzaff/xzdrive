@@ -83,6 +83,28 @@ CREATE TABLE IF NOT EXISTS app_passwords (   -- WebDAV and other non-browser cli
 	created_at   INTEGER NOT NULL,
 	last_used_at INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS jobs (            -- background work: copies, cross-drive moves, backups
+	id           TEXT PRIMARY KEY,
+	kind         TEXT NOT NULL,
+	params       TEXT NOT NULL,             -- JSON, per kind
+	state        TEXT NOT NULL,             -- queued, running, done, failed, canceled
+	attempts     INTEGER NOT NULL DEFAULT 0,
+	max_attempts INTEGER NOT NULL,
+	next_run_at  INTEGER NOT NULL,          -- unix ms; when a queued job may start
+	error        TEXT NOT NULL DEFAULT '',  -- last error, raw
+	reason       TEXT NOT NULL DEFAULT '',  -- last error, in plain words
+	progress     TEXT NOT NULL DEFAULT '{}',
+	checkpoint   TEXT NOT NULL DEFAULT '{}',-- small resume state, per kind
+	created_at   INTEGER NOT NULL,
+	updated_at   INTEGER NOT NULL,
+	finished_at  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS jobs_due ON jobs(state, next_run_at);
+CREATE TABLE IF NOT EXISTS job_done (        -- finished pieces of a job, so a retry resumes
+	job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+	key    TEXT NOT NULL,
+	PRIMARY KEY (job_id, key)
+);
 CREATE TABLE IF NOT EXISTS sessions (
 	token_hash BLOB PRIMARY KEY,           -- sha256 of the cookie value
 	created_at INTEGER NOT NULL,

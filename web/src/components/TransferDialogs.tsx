@@ -3,14 +3,15 @@ import { ChevronRight, Folder, HardDrive } from 'lucide-react'
 import { Dialog, RadioGroup } from 'radix-ui'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { api, errorMessage, unwrap } from '../api/client'
+import { api, errorMessage, unwrap, type Entry } from '../api/client'
 import { baseName, parentOf } from '../lib/actions'
 import type { Choice, DuplicateGroup } from '../lib/dialogs'
 import { crumbs } from '../lib/format'
 import { useList } from '../lib/hooks'
+import { startConvert } from '../lib/jobs'
 import { isWithin, joinPath, uniqueName } from '../lib/names'
 import { dialogContentCls, dialogOverlayCls } from '../lib/styles'
-import { useMoveItems } from '../lib/transfer'
+import { useTransfer } from '../lib/transfer'
 import { Button, Spinner } from '../lib/ui'
 
 function Shell({ title, description, onClose, children, footer }: {
@@ -103,17 +104,19 @@ export function ConflictDialog({ title, names, choices, confirmLabel, onChoose, 
   )
 }
 
-/** Browse to a folder and move the items there. */
-export function MoveToDialog({ paths, onClose }: { paths: string[]; onClose: () => void }) {
+/** Browse to a folder and move (or copy) the items there. */
+export function MoveToDialog({ paths, copy, onClose }: { paths: string[]; copy?: boolean; onClose: () => void }) {
   const [dir, setDir] = useState(parentOf(paths[0] ?? '/'))
   const list = useList(dir)
-  const move = useMoveItems()
+  const transfer = useTransfer()
+  const verb = copy ? 'Copy' : 'Move'
   const folders = (list.data ?? []).filter((e) => e.isDir).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   const moving = (p: string) => paths.some((m) => isWithin(p, m))
-  const here = dir === '/' || moving(dir) || paths.every((p) => parentOf(p) === dir)
+  // Copying into the same folder is fine (it makes "name (1)" copies).
+  const here = dir === '/' || moving(dir) || (!copy && paths.every((p) => parentOf(p) === dir))
   return (
     <Shell
-      title={paths.length === 1 ? `Move “${baseName(paths[0])}”` : `Move ${paths.length} items`}
+      title={paths.length === 1 ? `${verb} “${baseName(paths[0])}”` : `${verb} ${paths.length} items`}
       onClose={onClose}
       footer={
         <>
@@ -124,10 +127,10 @@ export function MoveToDialog({ paths, onClose }: { paths: string[]; onClose: () 
             disabled={here}
             onClick={() => {
               onClose()
-              void move(paths, dir)
+              void transfer(paths, dir, { copy })
             }}
           >
-            Move here
+            {verb} here
           </Button>
         </>
       }
@@ -232,6 +235,62 @@ export function DuplicatesDialog({ dir, groups, onClose }: { dir: string; groups
           Same-named folders ({folders.map((f) => f.name).join(', ')}) are merged into one; files inside that then share a
           name show up here when you open that folder.
         </p>
+      )}
+    </Shell>
+  )
+}
+
+/** Encrypt or decrypt files and whole folders in place, as a background job. */
+export function ConvertManyDialog({ items, onClose }: { items: Entry[]; onClose: () => void }) {
+  const files = items.filter((e) => !e.isDir)
+  const folders = items.filter((e) => e.isDir)
+  const allEncrypted = !folders.length && files.length > 0 && files.every((f) => f.encrypted)
+  const [value, setValue] = useState(allEncrypted ? 'decrypt' : 'encrypt')
+  const [policy, setPolicy] = useState(true)
+  const encrypt = value === 'encrypt'
+  const what = items.length === 1 ? `“${items[0].name}”` : `${items.length} items`
+  return (
+    <Shell
+      title={`Encrypt or decrypt ${what}`}
+      description={
+        <>
+          {folders.length > 0 ? 'Every file inside the folders is included. ' : ''}Files are rewritten in place one by one
+          in the background, and files already done are skipped.
+        </>
+      }
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            autoFocus
+            onClick={() => {
+              onClose()
+              void startConvert({ paths: items.map((e) => e.path), encrypt, ...(folders.length && policy ? { setPolicy: true } : {}) })
+            }}
+          >
+            {encrypt ? 'Encrypt' : 'Decrypt'}
+          </Button>
+        </>
+      }
+    >
+      <Choices
+        value={value}
+        onChange={setValue}
+        choices={[
+          { value: 'encrypt', label: 'Encrypt', hint: 'Only xzdrive (with your passphrase) can read them on the provider' },
+          { value: 'decrypt', label: 'Decrypt', hint: 'Store as plain files the provider and other apps can read' },
+        ]}
+      />
+      {folders.length > 0 && (
+        <label className="mt-4 flex cursor-pointer items-start gap-3 text-sm">
+          <input type="checkbox" checked={policy} onChange={(e) => setPolicy(e.target.checked)} className="mt-0.5 size-4 accent-fg" />
+          <span>
+            Also {encrypt ? 'encrypt' : 'don’t encrypt'} new uploads in {folders.length === 1 ? 'this folder' : 'these folders'}
+          </span>
+        </label>
       )}
     </Shell>
   )

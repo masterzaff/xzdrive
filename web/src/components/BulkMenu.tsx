@@ -1,4 +1,4 @@
-import { Download, FolderInput, Scissors, Star, Trash } from 'lucide-react'
+import { Copy, CopyPlus, Download, FolderInput, Scissors, ShieldCheck, Star, Trash } from 'lucide-react'
 import { ContextMenu, DropdownMenu } from 'radix-ui'
 import type { ReactNode } from 'react'
 import type { Entry } from '../api/client'
@@ -25,7 +25,10 @@ export function BulkMenuItems({ items, kind }: { items: Entry[]; kind: 'dropdown
         disabled: !a.fileCount,
       })}
       {item(<FolderInput />, 'Move to…', a.moveTo)}
+      {item(<CopyPlus />, 'Copy to…', a.copyTo)}
       {item(<Scissors />, 'Cut', a.cut)}
+      {item(<Copy />, 'Copy', a.copy)}
+      {item(<ShieldCheck />, 'Encrypt or decrypt…', a.convert, { disabled: a.locked })}
       {item(<Star />, a.allStarred ? 'Remove from favorites' : 'Add to favorites', () => void a.star())}
       <M.Separator className={menuSepCls} />
       {item(<Trash />, 'Move to trash', a.trash, { danger: true })}

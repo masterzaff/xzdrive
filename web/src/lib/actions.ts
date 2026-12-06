@@ -48,13 +48,6 @@ export function useMove() {
   )
 }
 
-export function useConvert() {
-  return useAction(
-    async (v: { path: string; encrypt: boolean }) => unwrap(await api.POST('/v1/fs/convert', { body: v })),
-    (v) => `${v.encrypt ? 'Encrypted' : 'Decrypted'} “${baseName(v.path)}”`,
-  )
-}
-
 export function useSetPolicy() {
   return useAction(
     async (v: { path: string; encrypt: boolean | null }) => unwrap(await api.PUT('/v1/fs/policy', { body: v })),

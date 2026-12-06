@@ -397,6 +397,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Background jobs: queued, running and failed ones, plus the latest 50 finished (done or canceled), newest first. Poll while any is active. */
+        get: operations["listJobs"];
+        put?: never;
+        post?: never;
+        /** Remove finished (done and canceled) jobs from the list. */
+        delete: operations["clearJobs"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy or move files and folders in the background, also between drives. Raw bytes are copied as stored, so encrypted files stay encrypted and folder policies come along. A move deletes each source file only after its copy is verified; within one drive it's a rename. Each item's target must be free unless replace is set (a file is overwritten, a folder is merged into). Failures that are likely to pass (network, rate limits) are retried with backoff, and a retry resumes after the files already done. */
+        post: operations["createTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Encrypt or decrypt files in place in the background. Each path is a file or a folder (everything under it); files already in the wanted state are skipped. With setPolicy, each folder also gets that encryption policy for new uploads. Needs encryption unlocked: while locked, the job waits. */
+        post: operations["createConvert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a running job or drop a queued or failed one. Finished pieces stay (files a canceled move already moved remain at the destination). */
+        post: operations["cancelJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue a failed or canceled job again with fresh attempts (it resumes where it stopped), or start a job waiting out a backoff now. */
+        post: operations["retryJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a job from the list (cancel it first if it's running). */
+        delete: operations["deleteJob"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/trash": {
         parameters: {
             query?: never;
@@ -660,6 +769,59 @@ export interface components {
             action: "opened" | "uploaded";
             /** Format: date-time */
             at: string;
+        };
+        TransferItem: {
+            /** @example /drive1/photos */
+            from: string;
+            /** @example /gdrive/photos */
+            to: string;
+            replace?: boolean;
+        };
+        Job: {
+            id: string;
+            /** @enum {string} */
+            kind: "transfer" | "convert";
+            /** @enum {string} */
+            state: "queued" | "running" | "done" | "failed" | "canceled";
+            /** @description What the job was created with (transfer: move and items; convert: paths, encrypt, setPolicy). */
+            params: Record<string, never>;
+            attempts: number;
+            maxAttempts: number;
+            /**
+             * Format: date-time
+             * @description Set while a queued job waits for its next try.
+             */
+            nextRunAt?: string;
+            /** @description The last error */
+            error?: string;
+            /** @description The last error in plain words. */
+            reason?: string;
+            progress: {
+                items: number;
+                itemsDone: number;
+                /** Format: int64 */
+                bytes: number;
+                /** Format: int64 */
+                bytesDone: number;
+                /** @description The path being worked on (running jobs only). */
+                current?: string;
+                /**
+                 * Format: int64
+                 * @description The current file's stored size.
+                 */
+                currentBytes?: number;
+                /**
+                 * Format: int64
+                 * @description How much of the current file is done.
+                 */
+                currentDone?: number;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: date-time */
+            finishedAt?: string;
         };
         TrashItem: {
             id: string;
@@ -1565,6 +1727,169 @@ export interface operations {
                 };
                 content?: never;
             };
+        };
+    };
+    listJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"][];
+                };
+            };
+        };
+    };
+    clearJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    createTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    move?: boolean;
+                    items: components["schemas"]["TransferItem"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Queued. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    createConvert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paths: string[];
+                    encrypt: boolean;
+                    setPolicy?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Queued. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    cancelJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    retryJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     listTrash: {

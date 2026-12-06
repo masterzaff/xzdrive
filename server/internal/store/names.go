@@ -137,3 +137,55 @@ func (s *Store) SearchNames(ctx context.Context, q string, limit int) ([]NameRow
 	}
 	return out, rows.Err()
 }
+
+// SyncDirNames makes the index's direct children of dir match children
+// (one fresh listing): missing ones are removed with everything under them,
+// new ones added. It returns the folders that weren't indexed before.
+func (s *Store) SyncDirNames(ctx context.Context, mountID int64, dir string, children []NameRow) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// Direct children: under dir, with no further '/'. substr and length
+	// both count characters here, so they agree for any name.
+	q, args := `SELECT path FROM names WHERE mount_id = ? AND instr(path, '/') = 0`, []any{mountID}
+	if dir != "" {
+		q = `SELECT path FROM names WHERE mount_id = ? AND path >= ? AND path < ? AND instr(substr(path, length(?) + 2), '/') = 0`
+		args = append(args, dir+"/", dir+"0", dir)
+	}
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		known[p] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var added []string
+	for _, c := range children {
+		if !known[c.Path] && c.IsDir {
+			added = append(added, c.Path)
+		}
+		delete(known, c.Path)
+		if err := upsertName(ctx, tx, mountID, c.Path, c.IsDir); err != nil {
+			return nil, err
+		}
+	}
+	for gone := range known {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM names WHERE mount_id = ? AND `+underClause,
+			append([]any{mountID}, underArgs(gone)...)...); err != nil {
+			return nil, err
+		}
+	}
+	return added, tx.Commit()
+}

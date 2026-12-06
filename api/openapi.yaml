@@ -288,8 +288,13 @@ paths:
   /v1/fs/list:
     get:
       operationId: listDir
+      summary: >-
+        A folder's contents. Remote drives are served from a cache that
+        follows xzdrive's own changes, Google Drive's change feed, and (for
+        WebDAV) expires after 5 minutes; refresh=true asks the provider now.
       parameters:
         - $ref: "#/components/parameters/Path"
+        - { name: refresh, in: query, required: false, schema: { type: boolean } }
       responses:
         "200":
           description: OK

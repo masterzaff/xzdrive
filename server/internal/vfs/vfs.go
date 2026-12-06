@@ -77,6 +77,9 @@ type VFS struct {
 
 	indexOnce sync.Once
 	index     *indexState
+
+	cacheOn bool
+	content *backend.ContentCache
 }
 
 func New(st *store.Store, km *keys.Manager) *VFS {
@@ -195,7 +198,11 @@ func (v *VFS) CreateMount(ctx context.Context, mc MountConfig) (*Mount, error) {
 		v.st.DeleteMount(ctx, sm.ID)
 		return nil, err
 	}
-	m := &Mount{ID: sm.ID, Name: sm.Name, Type: sm.Type, Root: sm.Root, EncryptDefault: sm.EncryptDefault, B: b}
+	m := &Mount{ID: sm.ID, Name: sm.Name, Type: sm.Type, Root: sm.Root, EncryptDefault: sm.EncryptDefault}
+	if v.content != nil {
+		v.content.Drop(m.Name, "") // left by an earlier mount of the same name
+	}
+	m.B = v.wrap(m, b)
 	v.mu.Lock()
 	v.mounts[m.Name] = m
 	v.mu.Unlock()
@@ -219,7 +226,11 @@ func (v *VFS) LoadMounts(ctx context.Context) error {
 			err = json.Unmarshal(raw, &sc)
 		}
 		if err == nil {
-			m.B, err = v.newBackend(ctx, sm.Name, sm.Type, sm.Root, sc.Options)
+			var b backend.Backend
+			b, err = v.newBackend(ctx, sm.Name, sm.Type, sm.Root, sc.Options)
+			if err == nil {
+				m.B = v.wrap(m, b)
+			}
 		}
 		m.Err = err
 		loaded[m.Name] = m
@@ -256,6 +267,7 @@ func (v *VFS) DeleteMount(ctx context.Context, name string) error {
 	// Mount IDs can be reused; don't let a new mount inherit this index time.
 	_ = v.st.DeleteMeta(ctx, indexMetaKey(m.ID))
 	delete(v.mounts, name)
+	v.closeBackend(m)
 	return nil
 }
 

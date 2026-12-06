@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
   ChevronRight,
@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   List as ListIcon,
   Lock,
+  RotateCw,
   ShieldCheck,
 } from 'lucide-react'
 import { ContextMenu, DropdownMenu } from 'radix-ui'
@@ -29,6 +30,7 @@ import { crumbs, formatDate, formatSize } from '../lib/format'
 import { useList, useMounts, useStatus } from '../lib/hooks'
 import { menuContentCls } from '../lib/styles'
 import { IconButton, Spinner } from '../lib/ui'
+import { toast } from 'sonner'
 
 const toSplat = (p: string) => p.slice(1)
 
@@ -141,6 +143,7 @@ export function FilesPage({ path }: { path: string }) {
             ))}
           </div>
         )}
+        {!atRoot && <RefreshButton path={path} />}
         {!atRoot && (
           <IconButton label="New folder" onClick={(ev) => { ev.stopPropagation(); openDialog({ kind: 'mkdir', dir: path }) }}>
             <FolderPlus className="size-4" />
@@ -200,6 +203,35 @@ export function FilesPage({ path }: { path: string }) {
         )}
       </div>
     </div>
+  )
+}
+
+/** Asks the provider for this folder now instead of the server's cache. */
+function RefreshButton({ path }: { path: string }) {
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const refresh = async () => {
+    setBusy(true)
+    try {
+      const { entries } = unwrap(await api.GET('/v1/fs/list', { params: { query: { path, refresh: true } } }))
+      qc.setQueryData(['list', path], entries)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <IconButton
+      label="Refresh from the provider"
+      disabled={busy}
+      onClick={(ev) => {
+        ev.stopPropagation()
+        void refresh()
+      }}
+    >
+      <RotateCw className={`size-4 ${busy ? 'animate-spin' : ''}`} />
+    </IconButton>
   )
 }
 

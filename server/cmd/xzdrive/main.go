@@ -13,6 +13,8 @@
 //	XZD_SETUP_TOKEN        first-run setup token (random and logged if unset)
 //	XZD_TRUSTED_IP_HEADER  client IP header from a trusted proxy, e.g. "CF-Connecting-IP"
 //	XZD_CHUNK_MAX          max upload chunk in bytes (default 32 MiB)
+//	XZD_CACHE_DIR          cached file contents from remote drives (default "$XZD_DATA_DIR/cache")
+//	XZD_CACHE_SIZE         content cache limit, e.g. "20GiB" or "500MiB"; "0" turns it off (default 10GiB)
 package main
 
 import (
@@ -32,6 +34,7 @@ import (
 	"time"
 
 	"xzdrive/internal/api"
+	"xzdrive/internal/backend"
 	"xzdrive/internal/keys"
 	"xzdrive/internal/store"
 	"xzdrive/internal/vfs"
@@ -104,6 +107,17 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	v := vfs.New(st, km)
+	cacheSize, err := parseSize(env("XZD_CACHE_SIZE", "10GiB"))
+	if err != nil {
+		return fmt.Errorf("XZD_CACHE_SIZE: %w", err)
+	}
+	var cc *backend.ContentCache
+	if cacheSize > 0 {
+		if cc, err = backend.NewContentCache(env("XZD_CACHE_DIR", filepath.Join(dataDir, "cache")), cacheSize); err != nil {
+			return err
+		}
+	}
+	v.EnableCache(cc)
 	if err := v.LoadMounts(ctx); err != nil {
 		return err
 	}
@@ -167,4 +181,19 @@ func run(log *slog.Logger) error {
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return hs.Shutdown(sctx)
+}
+
+// parseSize reads a byte count with an optional binary unit: "10GiB",
+// "500MiB", "1T" or plain bytes.
+func parseSize(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	num := strings.TrimRightFunc(s, func(r rune) bool { return r < '0' || r > '9' })
+	unit := strings.ToUpper(strings.TrimSpace(s[len(num):]))
+	shift := map[string]uint{"": 0, "B": 0, "K": 10, "KIB": 10, "M": 20, "MIB": 20, "G": 30, "GIB": 30, "T": 40, "TIB": 40}
+	sh, ok := shift[unit]
+	n, err := strconv.ParseInt(num, 10, 64)
+	if !ok || err != nil || n < 0 || n > (1<<62)>>sh {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	return n << sh, nil
 }

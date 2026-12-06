@@ -6,7 +6,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -474,5 +477,93 @@ func TestSearchIndex(t *testing.T) {
 	}
 	if r, _ := e.v.Search(ctx, "beach", 1); len(r.Results) != 1 || !r.Truncated {
 		t.Fatalf("limit: %+v", r)
+	}
+}
+
+func TestRemoteCache(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	cc, err := backend.NewContentCache(t.TempDir(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.v.EnableCache(cc)
+	dir := t.TempDir()
+	e.v.newBackend = func(ctx context.Context, name, _, _ string, _ map[string]string) (backend.Backend, error) {
+		return backend.NewRclone(ctx, name, "local", dir, nil)
+	}
+	// "webdav" so it's treated as remote; the bytes live in dir.
+	if _, err := e.v.CreateMount(ctx, MountConfig{Name: "r", Type: "webdav"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := backend.NewRclone(ctx, "raw", "local", dir, nil)
+	secret := bytes.Repeat([]byte("top secret "), 100_000)
+	e.put(t, "/r/docs/plain.txt", []byte("hello"), nil)
+	e.put(t, "/r/docs/secret.txt", secret, ptr(true))
+	list := func(p string) []string {
+		t.Helper()
+		es, err := e.v.List(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, x := range es {
+			out = append(out, x.Name)
+		}
+		return out
+	}
+	found := func(q string) bool {
+		t.Helper()
+		r, err := e.v.Search(ctx, q, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(r.Results) > 0
+	}
+	list("/r/docs")
+
+	// Written on the provider directly: hidden until the folder is refreshed,
+	// and the refresh also updates the search index.
+	raw.Put(ctx, "docs/outside.txt", bytes.NewReader([]byte("x")), 1, time.Now())
+	if slices.Contains(list("/r/docs"), "outside.txt") || found("outside") {
+		t.Fatal("cached listing changed by itself")
+	}
+	if err := e.v.Refresh("/r/docs"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(list("/r/docs"), "outside.txt") || !found("outside") {
+		t.Fatal("refresh didn't pick up the new file")
+	}
+
+	// A folder moved in on the provider, reported by the change feed, gets
+	// indexed all the way down.
+	raw.Put(ctx, "moved/inner/deep.txt", bytes.NewReader([]byte("d")), 1, time.Now())
+	m, _, _ := e.v.resolve("/r")
+	e.v.providerChanged(m, []string{""})
+	if !found("deep") || !slices.Contains(list("/r"), "moved") {
+		t.Fatal("change feed didn't index the new folder")
+	}
+
+	// Reads go through the content cache; encrypted bytes stay encrypted.
+	if got := e.read(t, "/r/docs/secret.txt", 0, -1); !bytes.Equal(got, secret) {
+		t.Fatal("secret round trip")
+	}
+	if cc.Size() == 0 {
+		t.Fatal("nothing cached")
+	}
+	filepath.WalkDir(cc.Dir(), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if b, _ := os.ReadFile(p); bytes.Contains(b, []byte("top secret")) {
+				t.Fatalf("plaintext in content cache: %s", p)
+			}
+		}
+		return nil
+	})
+
+	if err := e.v.DeleteMount(ctx, "r"); err != nil {
+		t.Fatal(err)
+	}
+	if cc.Size() != 0 {
+		t.Fatalf("detached mount still cached: %d bytes", cc.Size())
 	}
 }

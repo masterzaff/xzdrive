@@ -92,7 +92,7 @@ func (v *VFS) IndexMount(ctx context.Context, m *Mount) error {
 		ix.mu.Unlock()
 	}()
 
-	rows, err := walk(ctx, m, "")
+	rows, err := walk(indexing(ctx), m, "")
 	if err != nil {
 		return err // keep the old index rather than a partial one
 	}

@@ -234,6 +234,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** A folder's contents. Remote drives are served from a cache that follows xzdrive's own changes, Google Drive's change feed, and (for WebDAV) expires after 5 minutes; refresh=true asks the provider now. */
         get: operations["listDir"];
         put?: never;
         post?: never;
@@ -1207,6 +1208,7 @@ export interface operations {
         parameters: {
             query: {
                 path: components["parameters"]["Path"];
+                refresh?: boolean;
             };
             header?: never;
             path?: never;

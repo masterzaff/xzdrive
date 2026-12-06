@@ -122,3 +122,54 @@ func TestFileCache(t *testing.T) {
 		t.Fatalf("%+v", fs)
 	}
 }
+
+func TestSyncDirNames(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	m := &Mount{Name: "d", Type: "drive", Config: []byte{}}
+	if err := s.CreateMount(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []NameRow{
+		{Path: "Fotos ü"}, {Path: "Fotos ü/a.jpg"}, {Path: "Fotos ü/old", IsDir: true},
+		{Path: "Fotos ü/old/x.jpg"}, {Path: "Fotos ü/keep", IsDir: true}, {Path: "Fotos ü/keep/y.jpg"},
+		{Path: "Fotos üx/z.jpg"}, // a sibling sharing the prefix
+	} {
+		if err := s.AddName(ctx, m.ID, r.Path, r.IsDir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	added, err := s.SyncDirNames(ctx, m.ID, "Fotos ü", []NameRow{
+		{Path: "Fotos ü/a.jpg"}, {Path: "Fotos ü/keep", IsDir: true}, {Path: "Fotos ü/new", IsDir: true},
+	})
+	if err != nil || len(added) != 1 || added[0] != "Fotos ü/new" {
+		t.Fatalf("added = %v, %v", added, err)
+	}
+	var got []string
+	rows, _ := s.SearchNames(ctx, "", 100)
+	for _, r := range rows {
+		got = append(got, r.Path)
+	}
+	want := []string{"Fotos ü", "Fotos üx", "Fotos ü/a.jpg", "Fotos ü/new", "Fotos ü/keep", "Fotos üx/z.jpg", "Fotos ü/keep/y.jpg"}
+	if len(got) != len(want) {
+		t.Fatalf("index = %q", got)
+	}
+	for _, w := range want {
+		found := false
+		for _, g := range got {
+			found = found || g == w
+		}
+		if !found {
+			t.Fatalf("missing %q in %q", w, got)
+		}
+	}
+
+	// The mount root works the same way.
+	if _, err := s.SyncDirNames(ctx, m.ID, "", []NameRow{{Path: "Fotos ü", IsDir: true}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = s.SearchNames(ctx, "z.jpg", 10)
+	if len(rows) != 0 {
+		t.Fatalf("removed root folder's files remain: %+v", rows)
+	}
+}

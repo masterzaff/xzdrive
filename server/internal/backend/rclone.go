@@ -368,3 +368,26 @@ func (r *Rclone) Move(ctx context.Context, from, to string) error {
 func (r *Rclone) Mkdir(ctx context.Context, dir string) error {
 	return mapErr(r.f.Mkdir(ctx, clean(dir)))
 }
+
+var _ Watcher = (*Rclone)(nil)
+
+// Watch relays the provider's change notifications (Drive's change feed).
+// Paths are relative to the mount root, like everywhere else here.
+func (r *Rclone) Watch(ctx context.Context, every time.Duration, fn func(p string, isDir bool)) bool {
+	notify := r.f.Features().ChangeNotify
+	if notify == nil {
+		return false
+	}
+	interval := make(chan time.Duration, 1)
+	interval <- every
+	notify(ctx, func(p string, t fs.EntryType) {
+		if !IsTemp(path.Base(p)) {
+			fn(p, t == fs.EntryDirectory)
+		}
+	}, interval)
+	go func() {
+		<-ctx.Done()
+		close(interval) // stops rclone's poller
+	}()
+	return true
+}

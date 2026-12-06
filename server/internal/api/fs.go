@@ -122,6 +122,12 @@ func (s *Server) listDir(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if r.URL.Query().Get("refresh") == "true" {
+		if err := s.vfs.Refresh(p); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	entries, err := s.vfs.List(r.Context(), p)
 	if err != nil {
 		s.fail(w, r, err)

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import type { Entry } from '../api/client'
 import { openFile, useSetPolicy } from '../lib/actions'
 import { startConvert } from '../lib/jobs'
+import { download } from '../lib/transfer'
 import { useOpenDialog } from '../lib/dialogs'
 import { useFavoritePaths, useToggleFavorite } from '../lib/shortcuts'
 import { useMoveToTrash } from '../lib/trash'
@@ -76,6 +77,9 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
         </Item>
         {!isMountRoot && (
           <>
+            <Item M={M} icon={<Download />} onSelect={() => void download([entry])}>
+              Download as zip
+            </Item>
             {star}
             {moveTo}
             {copyTo}

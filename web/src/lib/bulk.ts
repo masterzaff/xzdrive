@@ -5,7 +5,7 @@ import { setClip } from './clipboard'
 import { useOpenDialog } from './dialogs'
 import { useStatus } from './hooks'
 import { useFavoritePaths } from './shortcuts'
-import { downloadAll } from './transfer'
+import { download } from './transfer'
 import { useTrashMany } from './trash'
 
 /** What can be done to several selected items at once. */
@@ -30,10 +30,8 @@ export function useBulkActions(items: Entry[]) {
     fileCount: files.length,
     allStarred,
     locked,
-    download: () => {
-      if (files.length < items.length) toast.info('Folders are skipped; downloading folders comes with zip downloads.')
-      void downloadAll(files.map((e) => e.path))
-    },
+    /** One file directly; anything more (or a folder) as a zip. */
+    download: () => void download(items),
     moveTo: () => open({ kind: 'moveTo', paths }),
     copyTo: () => open({ kind: 'moveTo', paths, copy: true }),
     convert: () => open({ kind: 'convertMany', items }),

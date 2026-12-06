@@ -187,21 +187,22 @@ export function useTransfer() {
   }
 }
 
-/** Downloads files one after another (the browser may ask to allow several). */
-export async function downloadAll(paths: string[]) {
-  for (const path of paths) {
-    try {
-      const { url } = unwrap(await api.POST('/v1/fs/link', { body: { path, download: true } }))
-      const a = document.createElement('a')
-      a.href = url
-      a.rel = 'noopener'
-      document.body.append(a)
-      a.click()
-      a.remove()
-      await new Promise((r) => setTimeout(r, 400))
-    } catch (err) {
-      toast.error(`Couldn’t download “${baseName(path)}”: ${errorMessage(err)}`)
-    }
+/** Downloads one file directly, or several items (and folders) as one zip. */
+export async function download(items: { path: string; isDir: boolean }[]) {
+  if (!items.length) return
+  try {
+    const { url } =
+      items.length === 1 && !items[0].isDir
+        ? unwrap(await api.POST('/v1/fs/link', { body: { path: items[0].path, download: true } }))
+        : unwrap(await api.POST('/v1/fs/zip', { body: { paths: items.map((i) => i.path) } }))
+    const a = document.createElement('a')
+    a.href = url
+    a.rel = 'noopener'
+    document.body.append(a)
+    a.click()
+    a.remove()
+  } catch (err) {
+    toast.error(`Couldn’t start the download: ${errorMessage(err)}`)
   }
   void queryClient.invalidateQueries({ queryKey: ['recent'] })
 }

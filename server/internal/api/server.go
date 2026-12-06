@@ -70,9 +70,12 @@ type Server struct {
 	mux     *http.ServeMux
 	routes  []string // "METHOD /pattern", for the spec contract test
 	limiter *limiter
-	uploads *uploads
-	jobs    *jobs.Runner
-	linkKey []byte
+	// davLimiter counts wrong WebDAV app passwords, apart from sign-ins.
+	davLimiter *limiter
+	uploads    *uploads
+	jobs       *jobs.Runner
+	zips       zipRequests
+	linkKey    []byte
 
 	connects connects
 	thumbSem chan struct{}
@@ -116,7 +119,9 @@ func New(ctx context.Context, cfg Config, st *store.Store, km *keys.Manager, v *
 		log:     cfg.Logger,
 		mux:     http.NewServeMux(),
 		limiter: newLimiter(10, 15*time.Minute),
-		linkKey: km.MACKey("download links"),
+		// File managers retry a saved wrong password a lot; be roomier.
+		davLimiter: newLimiter(30, 15*time.Minute),
+		linkKey:    km.MACKey("download links"),
 
 		thumbSem:       make(chan struct{}, thumbConcurrency),
 		googleEndpoint: google.Endpoint,
@@ -172,6 +177,7 @@ func (s *Server) registerRoutes() {
 	auth("POST /v1/fs/convert", s.convert)
 	auth("POST /v1/fs/dedupe", s.dedupe)
 	auth("POST /v1/fs/link", s.createLink)
+	auth("POST /v1/fs/zip", s.createZip)
 	auth("GET /v1/fs/thumb", s.thumbnail)
 
 	auth("GET /v1/search", s.search)
@@ -216,7 +222,23 @@ func (s *Server) registerRoutes() {
 
 // Handler returns the full middleware chain.
 func (s *Server) Handler() http.Handler {
-	return s.cors(s.originGuard(s.mux))
+	return s.timed(s.cors(s.originGuard(s.mux)))
+}
+
+// slowRequest is how long an API call may take before it's logged.
+const slowRequest = 500 * time.Millisecond
+
+// timed logs API calls that take long, to find what makes the app feel
+// slow. Downloads, uploads and WebDAV run long by nature and are left out.
+func (s *Server) timed(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		if d := time.Since(start); d > slowRequest && strings.HasPrefix(r.URL.Path, "/v1/") &&
+			!strings.HasPrefix(r.URL.Path, "/v1/uploads") {
+			s.log.Warn("slow request", "method", r.Method, "path", r.URL.Path, "query", r.URL.RawQuery, "took", d.Round(time.Millisecond))
+		}
+	})
 }
 
 // --- origin handling ---

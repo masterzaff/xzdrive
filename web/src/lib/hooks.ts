@@ -26,11 +26,30 @@ export function useMounts() {
   })
 }
 
-/** A folder's entries; shared by the file list and the sidebar tree. */
+// Folders shown from an older listing, and how many times each was asked
+// again since.
+const staleTries = new Map<string, number>()
+
+/**
+ * A folder's entries; shared by the file list and the sidebar tree. When the
+ * server answers with an older listing while it fetches a new one, ask again
+ * a little later (backing off, a few times).
+ */
 export function useList(path: string, enabled = true) {
+  const qc = useQueryClient()
   return useQuery({
     queryKey: ['list', path],
-    queryFn: async () => unwrap(await api.GET('/v1/fs/list', { params: { query: { path } } })).entries,
+    queryFn: async () => {
+      const res = unwrap(await api.GET('/v1/fs/list', { params: { query: { path } } }))
+      const n = staleTries.get(path) ?? 0
+      if (res.stale && n < 4) {
+        staleTries.set(path, n + 1)
+        setTimeout(() => void qc.invalidateQueries({ queryKey: ['list', path], exact: true }), 1500 * 2 ** n)
+      } else {
+        staleTries.delete(path)
+      }
+      return res.entries
+    },
     enabled,
   })
 }

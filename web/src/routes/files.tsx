@@ -402,7 +402,7 @@ function BulkBar({ actions: a, onClear }: { actions: ReturnType<typeof useBulkAc
         <X className="size-4" />
       </IconButton>
       <span className="mr-2 text-sm font-medium">{a.count} selected</span>
-      <button className={btn} disabled={!a.fileCount} onClick={a.download}>
+      <button className={btn} onClick={a.download} title={a.count > 1 ? 'Download as one zip' : undefined}>
         <Download className="size-4 text-muted" /> Download
       </button>
       <button className={btn} onClick={a.moveTo}>

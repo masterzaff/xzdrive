@@ -273,3 +273,92 @@ func TestUniqueName(t *testing.T) {
 		}
 	}
 }
+
+func TestCachedStaleAndSaved(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	inner, err := NewRclone(ctx, "t", "local", dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &counting{Backend: inner}
+	state := filepath.Join(t.TempDir(), "listings", "1.json.gz")
+	opt := CacheOptions{ListTTL: time.Hour, StateFile: state, StateKey: "local:x"}
+	c := NewCached(b, opt)
+	put(t, c, "docs/a.txt", "a")
+	if _, err := c.List(ctx, "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(state); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("saved listings: %v, %v", fi, err)
+	}
+
+	// After a restart the saved listing is shown at once, marked stale, and
+	// a new one is fetched in the background.
+	if err := os.WriteFile(filepath.Join(dir, "docs", "outside.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c = NewCached(b, opt)
+	defer c.Close()
+	es, stale, err := c.ListStale(ctx, "docs")
+	if err != nil || !stale || !slices.Equal(names(es), []string{"a.txt"}) {
+		t.Fatalf("after restart: %v, stale=%v, %v", names(es), stale, err)
+	}
+	// Plain List doesn't trust it.
+	if es, err := c.List(ctx, "docs"); err != nil || !slices.Contains(names(es), "outside.txt") {
+		t.Fatalf("List after restart: %v, %v", names(es), err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		es, stale, err = c.ListStale(ctx, "docs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !stale {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("still stale")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !slices.Contains(names(es), "outside.txt") {
+		t.Fatalf("refreshed = %v", names(es))
+	}
+
+	// An expired listing is served stale too, and refreshed behind it.
+	if err := os.WriteFile(filepath.Join(dir, "docs", "later.txt"), []byte("y"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.ttl = 0
+	c.mu.Unlock()
+	es, stale, _ = c.ListStale(ctx, "docs")
+	if !stale || slices.Contains(names(es), "later.txt") {
+		t.Fatalf("expired: %v, stale=%v", names(es), stale)
+	}
+	for deadline = time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		c.mu.Lock()
+		got := names(c.dirs["docs"].entries)
+		c.mu.Unlock()
+		if slices.Contains(got, "later.txt") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not refreshed after expiry: %v", got)
+		}
+	}
+
+	// A file saved for something else is ignored; Discard deletes it.
+	c2 := NewCached(b, CacheOptions{ListTTL: time.Hour, StateFile: state, StateKey: "other"})
+	if _, stale, _ := c2.ListStale(ctx, "docs"); stale {
+		t.Fatal("loaded listings saved under another key")
+	}
+	c2.Discard()
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatalf("after Discard: %v", err)
+	}
+}

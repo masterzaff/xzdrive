@@ -82,8 +82,9 @@ type VFS struct {
 	indexOnce sync.Once
 	index     *indexState
 
-	cacheOn bool
-	content *backend.ContentCache
+	cacheOn    bool
+	content    *backend.ContentCache
+	listingDir string
 }
 
 func New(st *store.Store, km *keys.Manager) *VFS {
@@ -206,6 +207,7 @@ func (v *VFS) CreateMount(ctx context.Context, mc MountConfig) (*Mount, error) {
 	if v.content != nil {
 		v.content.Drop(m.Name, "") // left by an earlier mount of the same name
 	}
+	v.dropListings(m.ID)
 	m.B = v.wrap(m, b)
 	v.mu.Lock()
 	v.mounts[m.Name] = m
@@ -422,20 +424,38 @@ func (v *VFS) toEntry(m *Mount, e backend.Entry, fi store.FileInfo) Entry {
 
 // List returns the children of dir. Listing "/" returns the mounts.
 func (v *VFS) List(ctx context.Context, dir string) ([]Entry, error) {
+	es, _, err := v.list(ctx, dir, false)
+	return es, err
+}
+
+// ListView is List for showing a folder: on a remote mount it may return
+// an older listing at once (stale set) while a new one is fetched in the
+// background, so asking again shortly gets the new one.
+func (v *VFS) ListView(ctx context.Context, dir string) ([]Entry, bool, error) {
+	return v.list(ctx, dir, true)
+}
+
+func (v *VFS) list(ctx context.Context, dir string, allowStale bool) ([]Entry, bool, error) {
 	m, rel, err := v.resolve(dir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if m == nil {
 		var out []Entry
 		for _, m := range v.Mounts() {
 			out = append(out, Entry{Path: "/" + m.Name, Name: m.Name, IsDir: true, Size: -1})
 		}
-		return out, nil
+		return out, false, nil
 	}
-	bes, err := m.B.List(ctx, rel)
+	var bes []backend.Entry
+	stale := false
+	if c, ok := m.B.(*backend.Cached); ok && allowStale {
+		bes, stale, err = c.ListStale(ctx, rel)
+	} else {
+		bes, err = m.B.List(ctx, rel)
+	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if rel == "" {
 		bes = slices.DeleteFunc(bes, func(e backend.Entry) bool { return e.Path == TrashDir })
@@ -450,11 +470,11 @@ func (v *VFS) List(ctx context.Context, dir string) ([]Entry, error) {
 	}
 	cached, err := v.st.GetFiles(ctx, m.ID, files)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	pols, err := v.st.DirPolicies(ctx, m.ID, dirs)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	out := make([]Entry, len(bes))
@@ -480,7 +500,7 @@ func (v *VFS) List(ctx context.Context, dir string) ([]Entry, error) {
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].IsDir != out[j].IsDir {
@@ -489,7 +509,7 @@ func (v *VFS) List(ctx context.Context, dir string) ([]Entry, error) {
 		return out[i].Name < out[j].Name
 	})
 	markDuplicates(out)
-	return out, nil
+	return out, stale, nil
 }
 
 func markDuplicates(es []Entry) {

@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,20 +35,20 @@ const davPrefix = "/dav"
 func (s *Server) davHandler() http.Handler {
 	h := &webdav.Handler{
 		Prefix:     davPrefix,
-		FileSystem: &davFS{s: s},
+		FileSystem: &davFS{s: s, junk: &junkStore{dir: filepath.Join(s.cfg.StagingDir, "dav-junk")}},
 		LockSystem: webdav.NewMemLS(),
 		Logger: func(r *http.Request, err error) {
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				s.log.Debug("webdav", "method", r.Method, "path", r.URL.Path, "err", err)
+				s.log.Warn("webdav", "method", r.Method, "path", r.URL.Path, "err", err)
 			}
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// App passwords are 160-bit random, so a right one is never held
+		// back; the limit only slows clients sending wrong ones, and has its
+		// own counter so a misconfigured file manager can't lock the web
+		// sign-in.
 		ip := s.clientIP(r)
-		if !s.limiter.Allow(ip) {
-			writeErr(w, http.StatusTooManyRequests, "too_many_requests", errTooMany.Error())
-			return
-		}
 		_, pass, ok := r.BasicAuth()
 		if ok {
 			sum := sha256.Sum256([]byte(pass))
@@ -59,10 +61,15 @@ func (s *Server) davHandler() http.Handler {
 		}
 		if !ok {
 			if pass != "" {
-				s.limiter.Fail(ip)
+				if !s.davLimiter.Allow(ip) {
+					w.Header().Set("Retry-After", strconv.Itoa(int(s.davLimiter.window.Seconds())))
+					http.Error(w, "too many wrong app passwords from this address; wait 15 minutes, or use the right one", http.StatusTooManyRequests)
+					return
+				}
+				s.davLimiter.Fail(ip)
 			}
 			w.Header().Set("WWW-Authenticate", `Basic realm="xzdrive", charset="UTF-8"`)
-			http.Error(w, "use an xzdrive app password", http.StatusUnauthorized)
+			http.Error(w, "use an xzdrive app password (not your login password)", http.StatusUnauthorized)
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -82,12 +89,26 @@ func davErr(op, name string, err error) error {
 		errors.Is(err, keys.ErrLocked), errors.Is(err, backend.ErrIsDir), errors.Is(err, backend.ErrNotDir):
 		return &fs.PathError{Op: op, Path: name, Err: fs.ErrPermission}
 	}
-	return err
+	// Anything else (a drive that's unavailable, a provider error) is still
+	// reported as a path error: in a PROPFIND listing, x/net/webdav skips
+	// such an item, while any other error aborts the whole multistatus
+	// mid-stream and clients see a broken folder ("does not exist").
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return err
+	}
+	return &fs.PathError{Op: op, Path: name, Err: err}
 }
 
-type davFS struct{ s *Server }
+type davFS struct {
+	s    *Server
+	junk *junkStore
+}
 
 func (d *davFS) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
+	if isJunk(name) {
+		return &fs.PathError{Op: "mkdir", Path: name, Err: fs.ErrPermission}
+	}
 	if _, err := d.s.vfs.Stat(ctx, name); err == nil {
 		return &fs.PathError{Op: "mkdir", Path: name, Err: fs.ErrExist}
 	}
@@ -95,15 +116,31 @@ func (d *davFS) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
 }
 
 func (d *davFS) RemoveAll(ctx context.Context, name string) error {
+	if isJunk(name) {
+		if err := d.junk.remove(name); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		// Not ours: an older one stored on the drive is removed as usual.
+	}
 	_, err := d.s.vfs.Trash(ctx, name)
 	return davErr("remove", name, err)
 }
 
 func (d *davFS) Rename(ctx context.Context, from, to string) error {
+	if isJunk(from) && isJunk(to) {
+		if err := d.junk.rename(from, to); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
 	return davErr("rename", from, d.s.vfs.Move(ctx, from, to))
 }
 
 func (d *davFS) Stat(ctx context.Context, name string) (os.FileInfo, error) {
+	if isJunk(name) {
+		if fi, err := d.junk.stat(name); err == nil {
+			return fi, nil
+		}
+	}
 	e, err := d.s.vfs.Stat(ctx, name)
 	if err != nil {
 		return nil, davErr("stat", name, err)
@@ -112,6 +149,13 @@ func (d *davFS) Stat(ctx context.Context, name string) (os.FileInfo, error) {
 }
 
 func (d *davFS) OpenFile(ctx context.Context, name string, flag int, _ os.FileMode) (webdav.File, error) {
+	if isJunk(name) {
+		f, err := d.junk.open(name, flag)
+		// Reads fall through to the drive for junk stored there before.
+		if !errors.Is(err, fs.ErrNotExist) || flag&os.O_CREATE != 0 {
+			return f, err
+		}
+	}
 	e, err := d.s.vfs.Stat(ctx, name)
 	exists := err == nil
 	if err != nil && !errors.Is(err, vfs.ErrNotFound) {

@@ -8,9 +8,17 @@ export interface PickedFile {
 
 const dirOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')))
 
+/** macOS/Windows housekeeping files, left out of folder uploads. */
+export const isJunk = (name: string) => name.startsWith('._') || name === '.DS_Store' || /^(thumbs\.db|desktop\.ini)$/i.test(name)
+// Files picked one by one are uploaded whatever their name; only files that
+// come along inside a folder are filtered.
+const keep = (p: PickedFile) => !p.rel || !isJunk(p.file.name)
+
 /** Files from <input webkitdirectory>, which carry webkitRelativePath. */
 export function fromDirectoryInput(files: FileList | File[]): PickedFile[] {
-  return Array.from(files).map((file) => ({ file, rel: dirOf(file.webkitRelativePath || file.name) }))
+  return Array.from(files)
+    .map((file) => ({ file, rel: dirOf(file.webkitRelativePath || file.name) }))
+    .filter(keep)
 }
 
 function readAll(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
@@ -48,7 +56,7 @@ export async function fromDrop(dt: DataTransfer): Promise<PickedFile[]> {
   const out: PickedFile[] = []
   if (entries.some((e) => !e)) return plain.map((file) => ({ file, rel: '' })) // no entry API
   for (const e of entries) await walk(e!, '', out)
-  return out
+  return out.filter(keep)
 }
 
 /** Top-level names a pick would create in the target folder. */

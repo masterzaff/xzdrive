@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strconv"
 	"time"
 
 	"xzdrive/internal/backend"
@@ -37,6 +40,40 @@ func (v *VFS) EnableCache(cc *backend.ContentCache) {
 	v.content = cc
 }
 
+// KeepListings saves remote mounts' cached listings under dir, so they
+// survive a restart. Call it before LoadMounts, and Close at shutdown.
+func (v *VFS) KeepListings(dir string) {
+	v.listingDir = dir
+}
+
+func (v *VFS) listingFile(id int64) string {
+	if v.listingDir == "" {
+		return ""
+	}
+	return filepath.Join(v.listingDir, strconv.FormatInt(id, 10)+".json.gz")
+}
+
+// dropListings deletes a mount's saved listings (e.g. left by an earlier
+// mount with the same ID).
+func (v *VFS) dropListings(id int64) {
+	if f := v.listingFile(id); f != "" {
+		_ = os.Remove(f)
+	}
+}
+
+// Close stops change feeds and saves cached listings.
+func (v *VFS) Close() error {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	var errs []error
+	for _, m := range v.mounts {
+		if c, ok := m.B.(io.Closer); ok {
+			errs = append(errs, c.Close())
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (v *VFS) wrap(m *Mount, b backend.Backend) backend.Backend {
 	if !v.cacheOn || b == nil || m.Type == "local" {
 		return b
@@ -53,14 +90,20 @@ func (v *VFS) wrap(m *Mount, b backend.Backend) backend.Backend {
 			}
 		},
 		OnChanged: func(dirs []string) { v.providerChanged(m, dirs) },
+		StateFile: v.listingFile(m.ID),
+		StateKey:  m.Type + ":" + m.Root,
 	})
 }
 
-// closeBackend stops a mount's change feed and drops its cached files.
+// closeBackend stops a mount's change feed and drops its cached files and
+// saved listings.
 func (v *VFS) closeBackend(m *Mount) {
-	if c, ok := m.B.(io.Closer); ok {
+	if c, ok := m.B.(*backend.Cached); ok {
+		c.Discard()
+	} else if c, ok := m.B.(io.Closer); ok {
 		_ = c.Close()
 	}
+	v.dropListings(m.ID)
 	if v.content != nil {
 		v.content.Drop(m.Name, "")
 	}

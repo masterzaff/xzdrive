@@ -234,7 +234,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A folder's contents. Remote drives are served from a cache that follows xzdrive's own changes, Google Drive's change feed, and (for WebDAV) expires after 5 minutes; refresh=true asks the provider now. */
+        /** A folder's contents. Remote drives are served from a cache that follows xzdrive's own changes, Google Drive's change feed, and (for WebDAV) expires after 5 minutes; refresh=true asks the provider now. An expired listing (or one saved before a restart) is returned at once with stale=true while a new one is fetched in the background; ask again shortly for the new one. */
         get: operations["listDir"];
         put?: never;
         post?: never;
@@ -557,6 +557,23 @@ export interface paths {
         post?: never;
         /** Delete one trashed item for good. */
         delete: operations["purgeTrash"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fs/zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A signed link that downloads files and folders as one zip, streamed (files stored uncompressed; zip64 for big ones). Folders are walked. Files that can't be read (e.g. encrypted while locked) are skipped and listed in xzdrive-skipped.txt inside the zip. The link lasts as long as file links, but not across a server restart. */
+        post: operations["createZip"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1405,6 +1422,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         entries: components["schemas"]["Entry"][];
+                        stale: boolean;
                     };
                 };
             };
@@ -1976,6 +1994,40 @@ export interface operations {
                 };
                 content?: never;
             };
+            404: components["responses"]["Error"];
+        };
+    };
+    createZip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paths: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        url: string;
+                        /** @description The zip's file name. */
+                        name: string;
+                        /** Format: date-time */
+                        expiresAt: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };

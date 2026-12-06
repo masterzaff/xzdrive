@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -37,6 +38,14 @@ type CacheOptions struct {
 	// OnChanged is called with the folders whose contents the provider
 	// reported as changed, batched over a short delay.
 	OnChanged func(dirs []string)
+	// StateFile, if set, keeps listings across restarts: they are loaded
+	// from it at start and saved to it on Close and every few minutes.
+	// Loaded listings count as stale, since changes made while the server
+	// was down weren't seen.
+	StateFile string
+	// StateKey identifies what the listings describe (e.g. provider and
+	// root); a saved file with a different key is ignored.
+	StateKey string
 }
 
 // Cached wraps a remote backend with an in-memory listing cache and an
@@ -58,12 +67,33 @@ type Cached struct {
 	dirs    map[string]*cachedDir
 	changed map[string]bool
 	flush   *time.Timer
+	// refreshing holds folders being re-listed in the background.
+	refreshing map[string]bool
+	// gen counts stored listings; with epoch it tells whether there are
+	// changes to save.
+	gen, savedGen, savedEpoch uint64
+	saveMu                    sync.Mutex
+	closed                    bool
 }
 
 type cachedDir struct {
 	entries []Entry
 	fetched time.Time
+	// stale marks a listing loaded from disk: never trusted as fresh, but
+	// good enough to show while a new one is fetched.
+	stale bool
+	// retryAt holds back background refreshes after one failed.
+	retryAt time.Time
 }
+
+const (
+	// maxStale is how old a listing may be and still be shown while a new
+	// one is fetched.
+	maxStale = 7 * 24 * time.Hour
+	// refreshTimeout bounds a background refresh.
+	refreshTimeout = 2 * time.Minute
+	saveEvery      = 5 * time.Minute
+)
 
 const maxCachedDirs = 20_000
 
@@ -78,6 +108,11 @@ func NewCached(b Backend, opt CacheOptions) *Cached {
 	c := &Cached{
 		b: b, opt: opt, stop: stop, changeDelay: 2 * time.Second,
 		ttl: opt.ListTTL, dirs: map[string]*cachedDir{}, changed: map[string]bool{},
+		refreshing: map[string]bool{},
+	}
+	if opt.StateFile != "" {
+		c.load()
+		go c.saveLoop(ctx)
 	}
 	if w, ok := b.(Watcher); ok && opt.WatchEvery > 0 && w.Watch(ctx, opt.WatchEvery, c.providerChanged) {
 		c.mu.Lock()
@@ -87,10 +122,26 @@ func NewCached(b Backend, opt CacheOptions) *Cached {
 	return c
 }
 
-// Close stops watching for changes.
+// Close stops watching for changes and saves the listings, if kept.
 func (c *Cached) Close() error {
 	c.stop()
-	return nil
+	err := c.save()
+	c.saveMu.Lock()
+	c.closed = true
+	c.saveMu.Unlock()
+	return err
+}
+
+// Discard stops watching for changes and deletes saved listings, for a
+// mount that is going away.
+func (c *Cached) Discard() {
+	c.stop()
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+	c.closed = true
+	if c.opt.StateFile != "" {
+		_ = os.Remove(c.opt.StateFile)
+	}
 }
 
 // Unwrap returns the wrapped backend.
@@ -109,12 +160,14 @@ func under(p, root string) bool {
 
 // freshLocked returns dir's cached listing if it is still trusted.
 func (c *Cached) freshLocked(dir string) *cachedDir {
-	if d := c.dirs[dir]; d != nil && time.Since(d.fetched) < c.ttl {
+	if d := c.dirs[dir]; d != nil && !d.stale && time.Since(d.fetched) < c.ttl {
 		return d
 	}
 	return nil
 }
 
+// List returns dir's children, from the provider if the cached listing
+// has expired.
 func (c *Cached) List(ctx context.Context, dir string) ([]Entry, error) {
 	dir = clean(dir)
 	c.mu.Lock()
@@ -125,7 +178,51 @@ func (c *Cached) List(ctx context.Context, dir string) ([]Entry, error) {
 	}
 	epoch := c.epoch
 	c.mu.Unlock()
+	return c.fetch(ctx, dir, epoch)
+}
 
+// ListStale is List for showing a folder to a person: an expired listing
+// (up to a week old) is returned at once, with stale set, while a new one
+// is fetched in the background. Folders the provider reported as changed
+// aren't cached at all, so they are always fetched.
+func (c *Cached) ListStale(ctx context.Context, dir string) ([]Entry, bool, error) {
+	dir = clean(dir)
+	c.mu.Lock()
+	if d := c.freshLocked(dir); d != nil {
+		out := slices.Clone(d.entries)
+		c.mu.Unlock()
+		return out, false, nil
+	}
+	if d := c.dirs[dir]; d != nil && time.Since(d.fetched) < maxStale {
+		out := slices.Clone(d.entries)
+		if !c.refreshing[dir] && time.Now().After(d.retryAt) {
+			c.refreshing[dir] = true
+			go c.refresh(dir, c.epoch)
+		}
+		c.mu.Unlock()
+		return out, true, nil
+	}
+	epoch := c.epoch
+	c.mu.Unlock()
+	es, err := c.fetch(ctx, dir, epoch)
+	return es, false, err
+}
+
+func (c *Cached) refresh(dir string, epoch uint64) {
+	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+	defer cancel()
+	_, err := c.fetch(ctx, dir, epoch)
+	c.mu.Lock()
+	delete(c.refreshing, dir)
+	if d := c.dirs[dir]; err != nil && d != nil {
+		d.retryAt = time.Now().Add(time.Minute)
+	}
+	c.mu.Unlock()
+}
+
+// fetch lists dir on the provider and caches the result, unless the cache
+// changed (epoch) since the caller looked.
+func (c *Cached) fetch(ctx context.Context, dir string, epoch uint64) ([]Entry, error) {
 	v, err, _ := c.sf.Do(dir, func() (any, error) { return c.b.List(ctx, dir) })
 	if err != nil {
 		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotDir) {
@@ -164,6 +261,7 @@ func (c *Cached) storeLocked(dir string, es []Entry) {
 		}
 	}
 	c.dirs[dir] = &cachedDir{entries: slices.Clone(es), fetched: time.Now()}
+	c.gen++
 }
 
 // dropTreeLocked forgets the listings of dir and every folder under it.

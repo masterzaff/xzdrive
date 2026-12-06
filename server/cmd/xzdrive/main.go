@@ -118,6 +118,12 @@ func run(log *slog.Logger) error {
 		}
 	}
 	v.EnableCache(cc)
+	v.KeepListings(filepath.Join(dataDir, "listings"))
+	defer func() {
+		if err := v.Close(); err != nil {
+			log.Warn("saving cached listings", "err", err)
+		}
+	}()
 	if err := v.LoadMounts(ctx); err != nil {
 		return err
 	}

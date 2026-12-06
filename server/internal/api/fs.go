@@ -130,7 +130,7 @@ func (s *Server) listDir(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	entries, err := s.vfs.List(r.Context(), p)
+	entries, stale, err := s.vfs.ListView(r.Context(), p)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -138,7 +138,8 @@ func (s *Server) listDir(w http.ResponseWriter, r *http.Request) {
 	if entries == nil {
 		entries = []vfs.Entry{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+	// stale: an older listing, shown while a new one is fetched; ask again.
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "stale": stale})
 }
 
 func (s *Server) stat(w http.ResponseWriter, r *http.Request) {
@@ -362,6 +363,7 @@ func (s *Server) convert(w http.ResponseWriter, r *http.Request) {
 
 type linkClaims struct {
 	Path     string `json:"p"`
+	Zip      string `json:"z,omitempty"` // a zip request, instead of Path
 	Download bool   `json:"d,omitempty"`
 	Expires  int64  `json:"e"`
 }
@@ -427,6 +429,10 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.verifyLink(r.PathValue("token"))
 	if !ok {
 		writeErr(w, http.StatusForbidden, "unauthorized", "link is invalid or expired")
+		return
+	}
+	if c.Zip != "" {
+		s.serveZip(w, r, c.Zip)
 		return
 	}
 	ctx := r.Context()

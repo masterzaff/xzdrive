@@ -292,6 +292,9 @@ paths:
         A folder's contents. Remote drives are served from a cache that
         follows xzdrive's own changes, Google Drive's change feed, and (for
         WebDAV) expires after 5 minutes; refresh=true asks the provider now.
+        An expired listing (or one saved before a restart) is returned at
+        once with stale=true while a new one is fetched in the background;
+        ask again shortly for the new one.
       parameters:
         - $ref: "#/components/parameters/Path"
         - { name: refresh, in: query, required: false, schema: { type: boolean } }
@@ -302,11 +305,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [entries]
+                required: [entries, stale]
                 properties:
                   entries:
                     type: array
                     items: { $ref: "#/components/schemas/Entry" }
+                  stale: { type: boolean }
         "404": { $ref: "#/components/responses/Error" }
   /v1/fs/stat:
     get:
@@ -672,6 +676,38 @@ paths:
       summary: Delete one trashed item for good.
       responses:
         "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/fs/zip:
+    post:
+      operationId: createZip
+      summary: >-
+        A signed link that downloads files and folders as one zip, streamed
+        (files stored uncompressed; zip64 for big ones). Folders are walked.
+        Files that can't be read (e.g. encrypted while locked) are skipped and
+        listed in xzdrive-skipped.txt inside the zip. The link lasts as long
+        as file links, but not across a server restart.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paths]
+              properties:
+                paths: { type: array, minItems: 1, maxItems: 10000, items: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, name, expiresAt]
+                properties:
+                  url: { type: string }
+                  name: { type: string, description: The zip's file name. }
+                  expiresAt: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
   /v1/fs/dedupe:
     post:

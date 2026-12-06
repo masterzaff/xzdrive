@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,12 +13,14 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1056,6 +1059,21 @@ func TestWebDAV(t *testing.T) {
 	if resp, _ := dav("PROPFIND", "/", nil, "wrong"); resp.StatusCode != 401 {
 		t.Fatalf("wrong pass: %d", resp.StatusCode)
 	}
+	// Wrong app passwords get limited on their own counter; the right one
+	// and the web sign-in keep working.
+	for i := 0; i < 40; i++ {
+		dav("PROPFIND", "/", nil, "wrong")
+	}
+	if resp, _ := dav("PROPFIND", "/", nil, "wrong"); resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("after many wrong passwords: %d", resp.StatusCode)
+	}
+	if resp, _ := dav("PROPFIND", "/", nil, ap.Password, "Depth", "0"); resp.StatusCode != 207 {
+		t.Fatalf("right password while limited: %d", resp.StatusCode)
+	}
+	if !e.srv.limiter.Allow(e.srv.clientIP(httptest.NewRequest("GET", "/", nil))) {
+		t.Fatal("WebDAV failures spilled into the sign-in limiter")
+	}
+	e.srv.davLimiter = newLimiter(30, 15*time.Minute)
 	resp, body := dav("PROPFIND", "/", nil, ap.Password, "Depth", "1")
 	if resp.StatusCode != 207 || !strings.Contains(string(body), "/dav/disk/") {
 		t.Fatalf("PROPFIND /: %d %s", resp.StatusCode, body)
@@ -1069,6 +1087,28 @@ func TestWebDAV(t *testing.T) {
 	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/private/clip.bin", nil, &ent), 200)
 	if !ent.Encrypted || ent.Size != int64(len(data)) {
 		t.Fatalf("stored: %+v", ent)
+	}
+	// macOS/Windows housekeeping files work for the client but stay off the drive.
+	for _, junk := range []string{"/disk/._clip.bin", "/disk/private/.DS_Store", "/disk/Thumbs.db"} {
+		if resp, b := dav("PUT", junk, []byte("meta"), ap.Password); resp.StatusCode != 201 {
+			t.Fatalf("PUT %s: %d %s", junk, resp.StatusCode, b)
+		}
+		if resp, b := dav("GET", junk, nil, ap.Password); resp.StatusCode != 200 || string(b) != "meta" {
+			t.Fatalf("GET %s: %d %q", junk, resp.StatusCode, b)
+		}
+		e.expect(e.do("GET", "/v1/fs/stat?path="+junk, nil, nil), 404)
+	}
+	if _, b := dav("PROPFIND", "/disk/", nil, ap.Password, "Depth", "1"); strings.Contains(string(b), "Thumbs.db") {
+		t.Fatal("junk shows in listings")
+	}
+	if resp, _ := dav("MOVE", "/disk/._clip.bin", nil, ap.Password, "Destination", e.ts.URL+"/dav/disk/._clip2.bin"); resp.StatusCode/100 != 2 {
+		t.Fatalf("MOVE junk: %d", resp.StatusCode)
+	}
+	if resp, _ := dav("DELETE", "/disk/._clip2.bin", nil, ap.Password); resp.StatusCode != 204 {
+		t.Fatalf("DELETE junk: %d", resp.StatusCode)
+	}
+	if resp, _ := dav("GET", "/disk/._clip2.bin", nil, ap.Password); resp.StatusCode != 404 {
+		t.Fatalf("deleted junk still there: %d", resp.StatusCode)
 	}
 	resp, got := dav("GET", "/disk/private/clip.bin", nil, ap.Password, "Range", "bytes=100000-100099")
 	if resp.StatusCode != 206 || !bytes.Equal(got, data[100000:100100]) {
@@ -1098,6 +1138,7 @@ func TestWebDAV(t *testing.T) {
 	if resp, _ := dav("PROPFIND", "/", nil, ap.Password); resp.StatusCode != 401 {
 		t.Fatalf("revoked password still works: %d", resp.StatusCode)
 	}
+
 }
 
 func TestJobs(t *testing.T) {
@@ -1168,4 +1209,56 @@ func TestJobs(t *testing.T) {
 		t.Fatalf("after clear: %+v", js)
 	}
 	e.expect(e.do("POST", "/v1/jobs/transfer", map[string]any{"items": []any{}}, nil), 400)
+}
+
+func TestZipDownload(t *testing.T) {
+	e := startEnv(t, t.TempDir())
+	e.setUp()
+	e.mount("disk", false)
+	a, b := pattern(3000), pattern(70_000)
+	e.upload("/disk/pics/a.txt", a, ptr(false))
+	e.upload("/disk/pics/sub/b.bin", b, ptr(true))
+	e.upload("/disk/c.txt", []byte("c"), ptr(false))
+
+	read := func(paths ...string) (string, map[string][]byte) {
+		t.Helper()
+		var link struct{ URL, Name string }
+		e.expect(e.do("POST", "/v1/fs/zip", map[string]any{"paths": paths}, &link), 200)
+		resp, body := e.get(link.URL)
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/zip" {
+			t.Fatalf("zip: %d %s", resp.StatusCode, body)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string][]byte{}
+		for _, f := range zr.File {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[f.Name], _ = io.ReadAll(rc)
+			rc.Close()
+		}
+		return link.Name, out
+	}
+
+	name, files := read("/disk/pics")
+	if name != "pics.zip" || !bytes.Equal(files["pics/a.txt"], a) || !bytes.Equal(files["pics/sub/b.bin"], b) {
+		t.Fatalf("folder zip %q: %v", name, slices.Collect(maps.Keys(files)))
+	}
+	name, files = read("/disk/pics", "/disk/c.txt")
+	if name != "disk.zip" || string(files["c.txt"]) != "c" || files["pics/a.txt"] == nil {
+		t.Fatalf("multi zip %q: %v", name, slices.Collect(maps.Keys(files)))
+	}
+
+	// Encrypted files are skipped (and listed) while locked.
+	e.expect(e.do("POST", "/v1/encryption/lock", nil, nil), 204)
+	_, files = read("/disk/pics")
+	if files["pics/sub/b.bin"] != nil || !bytes.Contains(files["xzdrive-skipped.txt"], []byte("/disk/pics/sub/b.bin")) {
+		t.Fatalf("locked zip: %v", slices.Collect(maps.Keys(files)))
+	}
+	e.expect(e.do("POST", "/v1/fs/zip", map[string]any{"paths": []string{"/disk"}}, nil), 400)
+	e.expect(e.do("POST", "/v1/fs/zip", map[string]any{"paths": []string{"/disk/nope"}}, nil), 404)
 }

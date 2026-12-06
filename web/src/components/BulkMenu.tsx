@@ -21,9 +21,7 @@ export function BulkMenuItems({ items, kind }: { items: Entry[]; kind: 'dropdown
   return (
     <>
       <M.Label className="px-2.5 pt-2 pb-1 text-xs text-muted">{a.count} selected</M.Label>
-      {item(<Download />, a.fileCount ? `Download ${a.fileCount} ${a.fileCount === 1 ? 'file' : 'files'}` : 'Download', a.download, {
-        disabled: !a.fileCount,
-      })}
+      {item(<Download />, 'Download as zip', a.download)}
       {item(<FolderInput />, 'Move to…', a.moveTo)}
       {item(<CopyPlus />, 'Copy to…', a.copyTo)}
       {item(<Scissors />, 'Cut', a.cut)}

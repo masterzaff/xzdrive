@@ -172,7 +172,10 @@ function transfer(key: number, it: Internal): Promise<Entry> {
 function finish(key: number, entry: Entry) {
   update(key, { state: 'done', sent: get(key)?.size ?? 0, entry, encrypt: entry.encrypted })
   const u = get(key)
-  if (u) queryClient.invalidateQueries({ queryKey: ['list', u.dir] })
+  if (u) {
+    queryClient.invalidateQueries({ queryKey: ['list', u.dir] })
+    queryClient.invalidateQueries({ queryKey: ['recent'] })
+  }
   internals.delete(key)
 }
 

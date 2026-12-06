@@ -20,3 +20,12 @@ export function useMounts() {
     queryFn: async () => unwrap(await api.GET('/v1/mounts')),
   })
 }
+
+/** A folder's entries; shared by the file list and the sidebar tree. */
+export function useList(path: string, enabled = true) {
+  return useQuery({
+    queryKey: ['list', path],
+    queryFn: async () => unwrap(await api.GET('/v1/fs/list', { params: { query: { path } } })).entries,
+    enabled,
+  })
+}

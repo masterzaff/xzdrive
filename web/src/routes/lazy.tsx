@@ -4,6 +4,7 @@ import { Spinner } from '../lib/ui'
 // The file browser is the landing page, so it ships in the main bundle; the
 // other pages load when first visited.
 export const GoogleCallbackPage = lazy(() => import('./oauth').then((m) => ({ default: m.GoogleCallbackPage })))
+export const RecentPage = lazy(() => import('./recent').then((m) => ({ default: m.RecentPage })))
 export const SearchPage = lazy(() => import('./search').then((m) => ({ default: m.SearchPage })))
 export const TrashPage = lazy(() => import('./trash').then((m) => ({ default: m.TrashPage })))
 

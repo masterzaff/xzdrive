@@ -26,7 +26,7 @@ import { MountIcon } from '../components/Nav'
 import { openFile } from '../lib/actions'
 import { useOpenDialog, useUploadFiles } from '../lib/dialogs'
 import { crumbs, formatDate, formatSize } from '../lib/format'
-import { useMounts, useStatus } from '../lib/hooks'
+import { useList, useMounts, useStatus } from '../lib/hooks'
 import { menuContentCls } from '../lib/styles'
 import { IconButton, Spinner } from '../lib/ui'
 
@@ -68,10 +68,7 @@ export function FilesPage({ path }: { path: string }) {
     }
   }
 
-  const list = useQuery({
-    queryKey: ['list', path],
-    queryFn: async () => unwrap(await api.GET('/v1/fs/list', { params: { query: { path } } })).entries,
-  })
+  const list = useList(path)
   const entries = useMemo(
     () =>
       [...(list.data ?? [])].sort(

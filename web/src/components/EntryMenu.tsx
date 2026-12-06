@@ -1,9 +1,10 @@
-import { Check, ChevronRight, Download, ExternalLink, FolderOpen, Lock, LockOpen, Pencil, ShieldCheck, Trash } from 'lucide-react'
+import { Check, ChevronRight, Download, ExternalLink, FolderOpen, Lock, LockOpen, Pencil, ShieldCheck, Star, StarOff, Trash } from 'lucide-react'
 import { ContextMenu, DropdownMenu } from 'radix-ui'
 import type { ReactNode } from 'react'
 import type { Entry } from '../api/client'
 import { openFile, useConvert, useSetPolicy } from '../lib/actions'
 import { useOpenDialog } from '../lib/dialogs'
+import { useFavoritePaths, useToggleFavorite } from '../lib/shortcuts'
 import { useMoveToTrash } from '../lib/trash'
 import { menuContentCls, menuItemCls as itemCls, menuSepCls } from '../lib/styles'
 
@@ -43,6 +44,13 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
   const setPolicy = useSetPolicy()
   const isMountRoot = entry.path.split('/').length === 2
   const sep = <M.Separator className={menuSepCls} />
+  const starred = useFavoritePaths().has(entry.path)
+  const toggleFav = useToggleFavorite()
+  const star = (
+    <Item M={M} icon={starred ? <StarOff /> : <Star />} onSelect={() => toggleFav.mutate({ path: entry.path, on: !starred })}>
+      {starred ? 'Remove from favorites' : 'Add to favorites'}
+    </Item>
+  )
 
   if (entry.isDir) {
     const policy = entry.encryptPolicy ?? null
@@ -58,6 +66,7 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
         </Item>
         {!isMountRoot && (
           <>
+            {star}
             <Item M={M} icon={<Pencil />} onSelect={() => open({ kind: 'rename', entry })}>
               Rename
             </Item>
@@ -104,6 +113,7 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
       <Item M={M} icon={<Download />} onSelect={() => openFile(entry.path, true)} disabled={needsKey}>
         Download
       </Item>
+      {star}
       {sep}
       <Item M={M} icon={<Pencil />} onSelect={() => open({ kind: 'rename', entry })}>
         Rename

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, errorMessage, unwrap, type components } from '../api/client'
+import { queryClient } from './queryClient'
 
 type CreateMount = components['schemas']['CreateMount']
 
@@ -12,6 +13,8 @@ function useRefresh() {
       qc.invalidateQueries({ queryKey: ['list'] }),
       qc.invalidateQueries({ queryKey: ['policy'] }),
       qc.invalidateQueries({ queryKey: ['mounts'] }),
+      qc.invalidateQueries({ queryKey: ['favorites'] }),
+      qc.invalidateQueries({ queryKey: ['recent'] }),
     ])
 }
 
@@ -97,6 +100,7 @@ export async function openFile(path: string, download: boolean) {
   const tab = download ? null : window.open('about:blank', '_blank')
   try {
     const { url } = unwrap(await api.POST('/v1/fs/link', { body: { path, download } }))
+    void queryClient.invalidateQueries({ queryKey: ['recent'] })
     if (tab) {
       tab.opener = null
       tab.location.href = url

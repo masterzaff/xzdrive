@@ -17,6 +17,8 @@ function useRefreshAll() {
       qc.invalidateQueries({ queryKey: ['list'] }),
       qc.invalidateQueries({ queryKey: ['policy'] }),
       qc.invalidateQueries({ queryKey: ['trash'] }),
+      qc.invalidateQueries({ queryKey: ['favorites'] }),
+      qc.invalidateQueries({ queryKey: ['recent'] }),
     ])
 }
 

@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
-import { HardDriveDownload, Lock, LockOpen, LogOut, Search, Trash } from 'lucide-react'
+import { HardDriveDownload, Lock, LockOpen, LogOut, Menu, Search } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useState } from 'react'
 import { Toaster } from 'sonner'
@@ -9,6 +9,7 @@ import { DialogHost } from './components/Dialogs'
 import { useOpenDialog } from './lib/dialogs'
 import { DriveSwitcher, NewMenu } from './components/Nav'
 import { SearchBox } from './components/SearchBox'
+import { Sidebar, SidebarDrawer } from './components/Sidebar'
 import { UploadPanel } from './components/UploadPanel'
 import { useInvalidateStatus, useStatus } from './lib/hooks'
 import { menuContentCls, menuItemCls, menuSepCls } from './lib/styles'
@@ -18,6 +19,7 @@ import { LoginPage, RecoveryKitPage, SetupPage, UnlockBanner } from './routes/au
 /** Gates the app on setup, login and (softly) encryption unlock. */
 export function Shell() {
   const [kit, setKit] = useState<string | null>(null)
+  const [drawer, setDrawer] = useState(false)
   const invalidate = useInvalidateStatus()
   const status = useStatus()
 
@@ -50,12 +52,18 @@ export function Shell() {
     body = (
       <DialogHost>
         <div className="flex h-dvh flex-col">
-          <TopBar locked={locked} />
+          <TopBar locked={locked} onMenu={() => setDrawer(true)} />
           {status.data.encryption === 'locked' && <UnlockBanner />}
-          <main className="flex min-h-0 flex-1 flex-col">
-            <Outlet />
-          </main>
+          <div className="flex min-h-0 flex-1">
+            <aside className="hidden w-60 shrink-0 border-r border-line md:block">
+              <Sidebar />
+            </aside>
+            <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+              <Outlet />
+            </main>
+          </div>
         </div>
+        <SidebarDrawer open={drawer} onOpenChange={setDrawer} />
         <UploadPanel />
       </DialogHost>
     )
@@ -68,7 +76,7 @@ export function Shell() {
   )
 }
 
-function TopBar({ locked }: { locked: boolean }) {
+function TopBar({ locked, onMenu }: { locked: boolean; onMenu: () => void }) {
   const invalidate = useInvalidateStatus()
   const openDialog = useOpenDialog()
   const lock = useMutation({
@@ -81,6 +89,13 @@ function TopBar({ locked }: { locked: boolean }) {
   })
   return (
     <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-3 sm:px-4">
+      <button
+        aria-label="Open navigation"
+        onClick={onMenu}
+        className="mr-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg md:hidden"
+      >
+        <Menu className="size-4" />
+      </button>
       <div className="flex shrink-0 items-center gap-2 pr-1 font-semibold tracking-tight">
         <span className="flex size-6 items-center justify-center rounded-md bg-accent font-mono text-[11px] font-bold text-accent-fg">
           xz
@@ -113,14 +128,6 @@ function TopBar({ locked }: { locked: boolean }) {
         {locked ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
         {locked ? 'Locked' : 'Unlocked'}
       </span>
-      <Link
-        to="/trash"
-        aria-label="Trash"
-        title="Trash"
-        className="mr-1 inline-flex size-8 items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg data-[status=active]:bg-hover data-[status=active]:text-fg"
-      >
-        <Trash className="size-4" />
-      </Link>
       <NewMenu />
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>

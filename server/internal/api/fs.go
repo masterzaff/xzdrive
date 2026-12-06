@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -456,7 +457,15 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", ctype)
 	h.Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": e.Name}))
-	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	// Only the web app may frame a file (for in-app preview). PDFs can't be
+	// sandboxed (Chrome refuses to render them), and their viewer runs no
+	// page scripts, so they get just the framing rule.
+	ancestors := "frame-ancestors " + strings.Join(append(slices.Clone(s.cfg.AllowedOrigins), "'self'"), " ")
+	if base == "application/pdf" && disp == "inline" {
+		h.Set("Content-Security-Policy", ancestors)
+	} else {
+		h.Set("Content-Security-Policy", "sandbox; default-src 'none'; "+ancestors)
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "private, max-age=3600")

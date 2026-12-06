@@ -2,7 +2,7 @@ import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight, Clock, Trash, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { useMemo, useState, type DragEvent, type ReactNode } from 'react'
-import { openFile } from '../lib/actions'
+import { useOpenDialog } from '../lib/dialogs'
 import { currentDir } from '../lib/format'
 import { useDropTarget } from '../lib/dnd'
 import { fromDrop } from '../lib/folderdrop'
@@ -222,6 +222,7 @@ function FavoriteItem({ f, dir, onNavigate, onRemove }: {
   onRemove: () => void
 }) {
   const drop = useFolderDrop(f.path)
+  const openDialog = useOpenDialog()
   const inner = (
     <>
       <EntryIcon entry={f} className="size-4" />
@@ -236,7 +237,7 @@ function FavoriteItem({ f, dir, onNavigate, onRemove }: {
           {inner}
         </Link>
       ) : (
-        <button type="button" onClick={() => openFile(f.path, false)} className={`${linkCls} w-full text-left`}>
+        <button type="button" onClick={() => openDialog({ kind: 'preview', items: [f], index: 0 })} className={`${linkCls} w-full text-left`}>
           {inner}
         </button>
       )}

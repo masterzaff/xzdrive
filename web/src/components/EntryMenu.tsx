@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, Download, ExternalLink, FolderInput, FolderOpen, Lock, LockOpen, Pencil, ShieldCheck, Star, StarOff, Trash } from 'lucide-react'
+import { Check, ChevronRight, Copy, Download, ExternalLink, Eye, FolderInput, FolderOpen, Lock, LockOpen, Pencil, ShieldCheck, Star, StarOff, Trash } from 'lucide-react'
 import { ContextMenu, DropdownMenu } from 'radix-ui'
 import type { ReactNode } from 'react'
 import type { Entry } from '../api/client'
@@ -122,6 +122,9 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
   const needsKey = entry.encrypted && locked
   return (
     <>
+      <Item M={M} icon={<Eye />} onSelect={onOpen} disabled={needsKey}>
+        Open
+      </Item>
       <Item M={M} icon={<ExternalLink />} onSelect={() => openFile(entry.path, false)} disabled={needsKey}>
         Open in new tab
       </Item>

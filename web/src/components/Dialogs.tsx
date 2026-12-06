@@ -6,6 +6,7 @@ import { DialogContext, type DialogRequest } from '../lib/dialogs'
 import { googleRedirectUri, useConnectGoogle, useGoogleClient } from '../lib/google'
 import { Field } from '../lib/ui'
 import { ConfirmDialog, FormDialog } from './overlays'
+import { PreviewDialog } from './Preview'
 import { ConflictDialog, ConvertManyDialog, DuplicatesDialog, MoveToDialog } from './TransferDialogs'
 import { WebDavDialog } from './WebDavDialog'
 
@@ -24,6 +25,7 @@ export function DialogHost({ children }: { children: ReactNode }) {
       {req?.kind === 'conflict' && <ConflictDialog {...req} onClose={close} />}
       {req?.kind === 'moveTo' && <MoveToDialog paths={req.paths} copy={req.copy} onClose={close} />}
       {req?.kind === 'convertMany' && <ConvertManyDialog items={req.items} onClose={close} />}
+      {req?.kind === 'preview' && <PreviewDialog items={req.items} index={req.index} onClose={close} />}
       {req?.kind === 'duplicates' && <DuplicatesDialog dir={req.dir} groups={req.groups} onClose={close} />}
     </DialogContext.Provider>
   )

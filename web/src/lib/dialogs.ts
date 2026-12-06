@@ -13,6 +13,16 @@ export interface DuplicateGroup {
   count: number
 }
 
+/** A file the viewer can show; listings give the optional details. */
+export interface PreviewItem {
+  path: string
+  name: string
+  size?: number
+  modTime?: string
+  version?: string
+  encrypted?: boolean
+}
+
 /** Dialogs any component can ask the shell to open. */
 export type DialogRequest =
   | { kind: 'mkdir'; dir: string }
@@ -32,6 +42,7 @@ export type DialogRequest =
   | { kind: 'moveTo'; paths: string[]; copy?: boolean }
   | { kind: 'convertMany'; items: Entry[] }
   | { kind: 'duplicates'; dir: string; groups: DuplicateGroup[] }
+  | { kind: 'preview'; items: PreviewItem[]; index: number }
 
 export const DialogContext = createContext<(d: DialogRequest) => void>(() => {})
 

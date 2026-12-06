@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Download, ExternalLink, FolderOpen, Lock, LockOpen, Pencil, ShieldCheck, Star, StarOff, Trash } from 'lucide-react'
+import { Check, ChevronRight, Download, ExternalLink, FolderInput, FolderOpen, Lock, LockOpen, Pencil, ShieldCheck, Star, StarOff, Trash } from 'lucide-react'
 import { ContextMenu, DropdownMenu } from 'radix-ui'
 import type { ReactNode } from 'react'
 import type { Entry } from '../api/client'
@@ -46,6 +46,11 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
   const sep = <M.Separator className={menuSepCls} />
   const starred = useFavoritePaths().has(entry.path)
   const toggleFav = useToggleFavorite()
+  const moveTo = (
+    <Item M={M} icon={<FolderInput />} onSelect={() => open({ kind: 'moveTo', paths: [entry.path] })}>
+      Move to…
+    </Item>
+  )
   const star = (
     <Item M={M} icon={starred ? <StarOff /> : <Star />} onSelect={() => toggleFav.mutate({ path: entry.path, on: !starred })}>
       {starred ? 'Remove from favorites' : 'Add to favorites'}
@@ -67,6 +72,7 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
         {!isMountRoot && (
           <>
             {star}
+            {moveTo}
             <Item M={M} icon={<Pencil />} onSelect={() => open({ kind: 'rename', entry })}>
               Rename
             </Item>
@@ -114,6 +120,7 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
         Download
       </Item>
       {star}
+      {moveTo}
       {sep}
       <Item M={M} icon={<Pencil />} onSelect={() => open({ kind: 'rename', entry })}>
         Rename

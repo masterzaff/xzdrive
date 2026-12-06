@@ -48,6 +48,38 @@ export function useMoveToTrash() {
   })
 }
 
+/** Moves several items to the trash, with one Undo for all of them. */
+export function useTrashMany() {
+  const refresh = useRefreshAll()
+  return useMutation({
+    mutationFn: async (paths: string[]) => {
+      const done: TrashItem[] = []
+      for (const path of paths) {
+        try {
+          done.push(unwrap(await api.POST('/v1/fs/delete', { body: { path } })) as TrashItem)
+        } catch (err) {
+          toast.error(`Couldn’t move “${baseName(path)}” to trash: ${errorMessage(err)}`)
+        }
+      }
+      return done
+    },
+    onSuccess: async (done) => {
+      await refresh()
+      if (!done.length) return
+      toast.success(done.length === 1 ? `Moved “${done[0].name}” to trash` : `Moved ${done.length} items to trash`, {
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            void Promise.all(done.map((t) => restore(t.id))).then(
+              () => refresh(),
+              (err) => toast.error(errorMessage(err)),
+            ),
+        },
+      })
+    },
+  })
+}
+
 export function useRestore() {
   const refresh = useRefreshAll()
   return useMutation({

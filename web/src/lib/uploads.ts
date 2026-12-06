@@ -61,20 +61,13 @@ export function useUploads(): Upload[] {
   )
 }
 
-/** Names among files that already exist in dir (per the cached listing). */
-export function conflictsIn(dir: string, files: File[]): string[] {
-  const existing = new Set((queryClient.getQueryData<Entry[]>(['list', dir]) ?? []).map((e) => e.name))
-  return files.filter((f) => existing.has(f.name)).map((f) => f.name)
-}
-
-const joinPath = (dir: string, name: string) => (dir === '/' ? '' : dir) + '/' + name
-
-/** Queues files for upload into dir (a virtual path like "/disk/photos"). */
-export function enqueue(dir: string, files: File[]) {
-  for (const file of files) {
+/** Queues files for upload, each to its own full virtual path. */
+export function enqueueItems(list: { file: File; path: string }[]) {
+  for (const { file, path } of list) {
     const key = nextKey++
+    const slash = path.lastIndexOf('/')
     internals.set(key, { file, frame: FRAME })
-    items.push({ key, name: file.name, dir, path: joinPath(dir, file.name), size: file.size, sent: 0, state: 'queued' })
+    items.push({ key, name: path.slice(slash + 1), dir: path.slice(0, slash) || '/', path, size: file.size, sent: 0, state: 'queued' })
   }
   emit()
   pump()

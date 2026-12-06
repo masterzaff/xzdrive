@@ -453,6 +453,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/fs/dedupe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve several files (or folders) sharing one name in a folder, which Google Drive allows. rename keeps all files, renaming all but the newest to "name (1).ext"…; newest keeps the newest file and deletes the others (Drive keeps them in its own trash); merge moves same-named folders' contents into one. */
+        post: operations["dedupe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/fs/policy": {
         parameters: {
             query?: never;
@@ -732,6 +749,8 @@ export interface components {
             version?: string;
             /** @description A folder's own policy; absent/null = inherits. */
             encryptPolicy?: boolean | null;
+            /** @description Another entry of the same kind has this name in the folder (Google Drive allows it); the path is ambiguous until resolved with /v1/fs/dedupe. */
+            duplicate?: boolean;
         };
         EffectivePolicy: {
             encrypt: boolean;
@@ -1632,6 +1651,34 @@ export interface operations {
                 };
                 content?: never;
             };
+            404: components["responses"]["Error"];
+        };
+    };
+    dedupe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    path: string;
+                    /** @enum {string} */
+                    mode: "rename" | "newest" | "merge";
+                };
+            };
+        };
+        responses: {
+            /** @description Resolved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };

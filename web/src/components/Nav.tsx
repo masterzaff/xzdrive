@@ -1,9 +1,11 @@
 import { useNavigate, useLocation } from '@tanstack/react-router'
-import { Check, ChevronsUpDown, Cloud, FileUp, FolderPlus, HardDrive, Layers, Plus, Server, ShieldCheck, Unplug } from 'lucide-react'
+import { Check, ChevronsUpDown, Cloud, FileUp, FolderPlus, FolderUp, HardDrive, Layers, Plus, Server, ShieldCheck, Unplug } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useRef } from 'react'
 import { useMountEncryptDefault } from '../lib/actions'
-import { useOpenDialog, useUploadFiles } from '../lib/dialogs'
+import { useOpenDialog } from '../lib/dialogs'
+import { fromDirectoryInput } from '../lib/folderdrop'
+import { asPicked, useUploadFiles } from '../lib/transfer'
 import { currentDir } from '../lib/format'
 import { useMounts } from '../lib/hooks'
 import { menuContentCls, menuItemCls, menuLabelCls, menuSepCls } from '../lib/styles'
@@ -87,6 +89,7 @@ export function NewMenu() {
   const open = useOpenDialog()
   const upload = useUploadFiles()
   const input = useRef<HTMLInputElement>(null)
+  const folderInput = useRef<HTMLInputElement>(null)
   const dir = currentDir(useLocation().pathname)
   return (
     <>
@@ -100,7 +103,20 @@ export function NewMenu() {
       onChange={(e) => {
         const files = Array.from(e.target.files ?? [])
         e.target.value = ''
-        if (files.length) upload(dir, files)
+        if (files.length) void upload(dir, asPicked(files))
+      }}
+    />
+    <input
+      ref={(el) => {
+        folderInput.current = el
+        el?.setAttribute('webkitdirectory', '') // not in React's types
+      }}
+      type="file"
+      hidden
+      onChange={(e) => {
+        const picked = fromDirectoryInput(e.target.files ?? [])
+        e.target.value = ''
+        if (picked.length) void upload(dir, picked)
       }}
     />
     <DropdownMenu.Root>
@@ -119,6 +135,10 @@ export function NewMenu() {
           <DropdownMenu.Item className={menuItemCls} disabled={dir === '/'} onSelect={() => input.current?.click()}>
             <FileUp className="size-4 text-muted" aria-hidden />
             Upload files
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className={menuItemCls} disabled={dir === '/'} onSelect={() => folderInput.current?.click()}>
+            <FolderUp className="size-4 text-muted" aria-hidden />
+            Upload folder
           </DropdownMenu.Item>
           <DropdownMenu.Separator className={menuSepCls} />
           <DropdownMenu.Item className={menuItemCls} onSelect={() => open({ kind: 'addDrive' })}>

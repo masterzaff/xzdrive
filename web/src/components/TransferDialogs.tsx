@@ -1,0 +1,238 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { ChevronRight, Folder, HardDrive } from 'lucide-react'
+import { Dialog, RadioGroup } from 'radix-ui'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { api, errorMessage, unwrap } from '../api/client'
+import { baseName, parentOf } from '../lib/actions'
+import type { Choice, DuplicateGroup } from '../lib/dialogs'
+import { crumbs } from '../lib/format'
+import { useList } from '../lib/hooks'
+import { isWithin, joinPath, uniqueName } from '../lib/names'
+import { dialogContentCls, dialogOverlayCls } from '../lib/styles'
+import { useMoveItems } from '../lib/transfer'
+import { Button, Spinner } from '../lib/ui'
+
+function Shell({ title, description, onClose, children, footer }: {
+  title: string
+  description?: React.ReactNode
+  onClose: () => void
+  children: React.ReactNode
+  footer: React.ReactNode
+}) {
+  return (
+    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={dialogOverlayCls} />
+        <Dialog.Content className={dialogContentCls} {...(description ? {} : { 'aria-describedby': undefined })}>
+          <Dialog.Title className="text-lg font-semibold tracking-tight">{title}</Dialog.Title>
+          {description && <Dialog.Description className="mt-1 text-sm text-muted">{description}</Dialog.Description>}
+          <div className="mt-4">{children}</div>
+          <div className="mt-6 flex justify-end gap-2">{footer}</div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
+function Choices({ choices, value, onChange }: { choices: Choice[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <RadioGroup.Root value={value} onValueChange={onChange} className="space-y-2" aria-label="What to do">
+      {choices.map((c) => (
+        <label
+          key={c.value}
+          className="flex cursor-pointer items-start gap-3 rounded-md border border-line p-3 text-sm has-[[data-state=checked]]:border-fg"
+        >
+          <RadioGroup.Item
+            value={c.value}
+            className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-line data-[state=checked]:border-fg"
+          >
+            <RadioGroup.Indicator className="size-2 rounded-full bg-fg" />
+          </RadioGroup.Item>
+          <span>
+            <span className="font-medium">{c.label}</span>
+            {c.hint && <span className="block text-muted">{c.hint}</span>}
+          </span>
+        </label>
+      ))}
+    </RadioGroup.Root>
+  )
+}
+
+const nameList = (names: string[]) => (
+  <span className="block truncate font-mono text-xs">
+    {names.slice(0, 5).join(', ')}
+    {names.length > 5 ? `, and ${names.length - 5} more` : ''}
+  </span>
+)
+
+/** One choice for every name clash in a batch; the first choice is the default. */
+export function ConflictDialog({ title, names, choices, confirmLabel, onChoose, onClose }: {
+  title: string
+  names: string[]
+  choices: Choice[]
+  confirmLabel: string
+  onChoose: (value: string) => void
+  onClose: () => void
+}) {
+  const [value, setValue] = useState(choices[0]?.value ?? '')
+  return (
+    <Shell
+      title={title}
+      description={names.length > 1 ? <>Applies to all of them: {nameList(names)}</> : undefined}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            autoFocus
+            onClick={() => {
+              onClose()
+              onChoose(value)
+            }}
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <Choices choices={choices} value={value} onChange={setValue} />
+    </Shell>
+  )
+}
+
+/** Browse to a folder and move the items there. */
+export function MoveToDialog({ paths, onClose }: { paths: string[]; onClose: () => void }) {
+  const [dir, setDir] = useState(parentOf(paths[0] ?? '/'))
+  const list = useList(dir)
+  const move = useMoveItems()
+  const folders = (list.data ?? []).filter((e) => e.isDir).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+  const moving = (p: string) => paths.some((m) => isWithin(p, m))
+  const here = dir === '/' || moving(dir) || paths.every((p) => parentOf(p) === dir)
+  return (
+    <Shell
+      title={paths.length === 1 ? `Move “${baseName(paths[0])}”` : `Move ${paths.length} items`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            disabled={here}
+            onClick={() => {
+              onClose()
+              void move(paths, dir)
+            }}
+          >
+            Move here
+          </Button>
+        </>
+      }
+    >
+      <nav aria-label="Folder path" className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted">
+        <button className="hover:text-fg" onClick={() => setDir('/')}>
+          All drives
+        </button>
+        {crumbs(dir).map((c) => (
+          <span key={c.path} className="flex items-center gap-1">
+            <ChevronRight className="size-3.5" aria-hidden />
+            <button className={`hover:text-fg ${c.path === dir ? 'text-fg' : ''}`} onClick={() => setDir(c.path)}>
+              {c.name}
+            </button>
+          </span>
+        ))}
+      </nav>
+      <ul className="mt-3 h-64 overflow-y-auto rounded-md border border-line p-1 text-sm">
+        {list.isPending && (
+          <li className="flex justify-center p-6 text-muted">
+            <Spinner />
+          </li>
+        )}
+        {list.isError && <li className="p-3 text-danger">{errorMessage(list.error)}</li>}
+        {list.data && folders.length === 0 && <li className="p-3 text-muted">No folders here.</li>}
+        {folders.map((f) => (
+          <li key={f.path}>
+            <button
+              disabled={moving(f.path)}
+              onClick={() => setDir(f.path)}
+              className="flex h-9 w-full items-center gap-2 rounded px-2 text-left hover:bg-hover disabled:opacity-40"
+            >
+              {dir === '/' ? <HardDrive className="size-4 text-muted" aria-hidden /> : <Folder className="size-4 text-muted" aria-hidden />}
+              <span className="truncate">{f.name}</span>
+              <ChevronRight className="ml-auto size-4 text-muted" aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Shell>
+  )
+}
+
+/** Resolve files/folders that share a name in one folder (Google Drive allows it). */
+export function DuplicatesDialog({ dir, groups, onClose }: { dir: string; groups: DuplicateGroup[]; onClose: () => void }) {
+  const qc = useQueryClient()
+  const [value, setValue] = useState('rename')
+  const [busy, setBusy] = useState(false)
+  const files = groups.filter((g) => !g.isDir)
+  const folders = groups.filter((g) => g.isDir)
+  const run = async () => {
+    setBusy(true)
+    let fixed = 0
+    for (const g of groups) {
+      const mode = g.isDir ? 'merge' : (value as 'rename' | 'newest')
+      try {
+        unwrap(await api.POST('/v1/fs/dedupe', { body: { path: joinPath(dir, g.name), mode } }))
+        fixed++
+      } catch (err) {
+        toast.error(`Couldn’t resolve “${g.name}”: ${errorMessage(err)}`)
+      }
+    }
+    await Promise.all(['list', 'search', 'favorites', 'recent'].map((k) => qc.invalidateQueries({ queryKey: [k] })))
+    setBusy(false)
+    onClose()
+    if (fixed) toast.success(`Resolved ${fixed} duplicate ${fixed === 1 ? 'name' : 'names'}`)
+  }
+  return (
+    <Shell
+      title="Names used more than once"
+      description={
+        <>
+          The provider allows several items with one name in a folder, but a path can only point to one of them, so
+          xzdrive can’t reliably open, move or encrypt them. {nameList(groups.map((g) => `${g.name}${g.isDir ? '/' : ''} ×${g.count}`))}
+        </>
+      }
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Not now
+          </Button>
+          <Button autoFocus disabled={busy} onClick={() => void run()}>
+            {busy && <Spinner />}
+            Resolve
+          </Button>
+        </>
+      }
+    >
+      {files.length > 0 && (
+        <Choices
+          value={value}
+          onChange={setValue}
+          choices={[
+            { value: 'rename', label: 'Keep all', hint: `Rename the older copies, e.g. “${uniqueName(files[0].name, new Set([files[0].name]))}”` },
+            { value: 'newest', label: 'Keep the newest only', hint: 'Older copies go to the provider’s trash' },
+          ]}
+        />
+      )}
+      {folders.length > 0 && (
+        <p className="mt-3 text-sm text-muted">
+          Same-named folders ({folders.map((f) => f.name).join(', ')}) are merged into one; files inside that then share a
+          name show up here when you open that folder.
+        </p>
+      )}
+    </Shell>
+  )
+}

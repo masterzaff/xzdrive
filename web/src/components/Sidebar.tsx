@@ -1,12 +1,15 @@
 import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight, Clock, Trash, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type DragEvent, type ReactNode } from 'react'
 import { openFile } from '../lib/actions'
 import { currentDir } from '../lib/format'
+import { useDropTarget } from '../lib/dnd'
+import { fromDrop } from '../lib/folderdrop'
 import { useList, useMounts } from '../lib/hooks'
 import { useFavorites, useToggleFavorite } from '../lib/shortcuts'
 import { dialogOverlayCls } from '../lib/styles'
+import { useMoveItems, useUploadFiles } from '../lib/transfer'
 import { Spinner } from '../lib/ui'
 import { EntryIcon } from '../routes/files'
 import { MountIcon } from './Nav'
@@ -18,6 +21,20 @@ const within = (p: string, dir: string) => dir === p || dir.startsWith(p + '/')
 const rowCls =
   'flex h-8 min-w-0 items-center gap-2 rounded-md px-2 text-muted transition-colors hover:bg-hover hover:text-fg'
 const activeCls = 'bg-hover font-medium text-fg'
+const overCls = 'bg-selected text-fg ring-1 ring-fg'
+
+/** Drop app items (move) or desktop files (upload) onto a folder. */
+function useFolderDrop(path: string, onHover?: () => void) {
+  const move = useMoveItems()
+  const upload = useUploadFiles()
+  return useDropTarget({
+    onPaths: (paths) => {
+      if (!paths.includes(path)) void move(paths, path)
+    },
+    onFiles: (ev: DragEvent) => void fromDrop(ev.dataTransfer).then((picked) => upload(path, picked)),
+    onHover,
+  })
+}
 
 /** Drives as a folder tree, favorites, recent and trash. */
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
@@ -120,10 +137,16 @@ function TreeNode({ path, name, depth, tree, icon, offline }: {
   )
   const leaf = offline || (list.data && folders.length === 0)
   const active = path === tree.dir
+  // Hovering a drag over a closed folder springs it open.
+  const drop = useFolderDrop(path, () => !open && !offline && tree.toggle(path))
 
   return (
     <li>
-      <div className={`${rowCls} pr-1 ${active ? activeCls : ''}`} style={{ paddingLeft: 4 + depth * 14 }}>
+      <div
+        {...drop.props}
+        className={`${rowCls} pr-1 ${drop.over ? overCls : active ? activeCls : ''}`}
+        style={{ paddingLeft: 4 + depth * 14 }}
+      >
         <button
           type="button"
           aria-label={open ? `Collapse ${name}` : `Expand ${name}`}
@@ -184,39 +207,49 @@ function Favorites({ dir, onNavigate }: { dir: string; onNavigate?: () => void }
         <p className="px-2 text-xs leading-5 text-muted">Star a file or folder from its menu to keep it here.</p>
       )}
       <ul className="space-y-0.5">
-        {favs.data?.map((f) => {
-          const inner = (
-            <>
-              <EntryIcon entry={f} className="size-4" />
-              <span className="truncate">{f.name}</span>
-            </>
-          )
-          const linkCls = `${rowCls} pr-8 ${f.isDir && f.path === dir ? activeCls : ''}`
-          return (
-            <li key={f.path} className="group relative" title={f.path}>
-              {f.isDir ? (
-                <Link to="/files/$" params={{ _splat: toSplat(f.path) }} onClick={onNavigate} className={linkCls}>
-                  {inner}
-                </Link>
-              ) : (
-                <button type="button" onClick={() => openFile(f.path, false)} className={`${linkCls} w-full text-left`}>
-                  {inner}
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label={`Remove ${f.name} from favorites`}
-                title="Remove from favorites"
-                onClick={() => toggle.mutate({ path: f.path, on: false })}
-                className="absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg focus:opacity-100"
-              >
-                <X className="size-3.5" aria-hidden />
-              </button>
-            </li>
-          )
-        })}
+        {favs.data?.map((f) => (
+          <FavoriteItem key={f.path} f={f} dir={dir} onNavigate={onNavigate} onRemove={() => toggle.mutate({ path: f.path, on: false })} />
+        ))}
       </ul>
     </Section>
+  )
+}
+
+function FavoriteItem({ f, dir, onNavigate, onRemove }: {
+  f: { path: string; name: string; isDir: boolean }
+  dir: string
+  onNavigate?: () => void
+  onRemove: () => void
+}) {
+  const drop = useFolderDrop(f.path)
+  const inner = (
+    <>
+      <EntryIcon entry={f} className="size-4" />
+      <span className="truncate">{f.name}</span>
+    </>
+  )
+  const linkCls = `${rowCls} pr-8 ${drop.over ? overCls : f.isDir && f.path === dir ? activeCls : ''}`
+  return (
+    <li className="group relative" title={f.path} {...(f.isDir ? drop.props : {})}>
+      {f.isDir ? (
+        <Link to="/files/$" params={{ _splat: toSplat(f.path) }} onClick={onNavigate} className={linkCls}>
+          {inner}
+        </Link>
+      ) : (
+        <button type="button" onClick={() => openFile(f.path, false)} className={`${linkCls} w-full text-left`}>
+          {inner}
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label={`Remove ${f.name} from favorites`}
+        title="Remove from favorites"
+        onClick={onRemove}
+        className="absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg focus:opacity-100"
+      >
+        <X className="size-3.5" aria-hidden />
+      </button>
+    </li>
   )
 }
 

@@ -5,8 +5,8 @@ import { parentOf, useCreateMount, useDeleteMount, useMkdir, useMove } from '../
 import { DialogContext, type DialogRequest } from '../lib/dialogs'
 import { googleRedirectUri, useConnectGoogle, useGoogleClient } from '../lib/google'
 import { Field } from '../lib/ui'
-import { enqueue } from '../lib/uploads'
-import { ChoiceDialog, ConfirmDialog, FormDialog } from './overlays'
+import { ConfirmDialog, FormDialog } from './overlays'
+import { ConflictDialog, DuplicatesDialog, MoveToDialog } from './TransferDialogs'
 import { WebDavDialog } from './WebDavDialog'
 
 /** Owns the app's dialogs; children open them with useOpenDialog(). */
@@ -21,7 +21,9 @@ export function DialogHost({ children }: { children: ReactNode }) {
       {req?.kind === 'addDrive' && <AddDriveDialog onClose={close} />}
       {req?.kind === 'webdav' && <WebDavDialog onClose={close} />}
       {req?.kind === 'detach' && <DetachDialog mount={req.mount} onClose={close} />}
-      {req?.kind === 'replace' && <ReplaceDialog {...req} onClose={close} />}
+      {req?.kind === 'conflict' && <ConflictDialog {...req} onClose={close} />}
+      {req?.kind === 'moveTo' && <MoveToDialog paths={req.paths} onClose={close} />}
+      {req?.kind === 'duplicates' && <DuplicatesDialog dir={req.dir} groups={req.groups} onClose={close} />}
     </DialogContext.Provider>
   )
 }
@@ -95,36 +97,6 @@ function DetachDialog({ mount, onClose }: { mount: Mount; onClose: () => void })
       confirmLabel="Detach"
       busy={detach.isPending}
       onConfirm={() => detach.mutate(mount.name, { onSuccess: onClose })}
-    />
-  )
-}
-
-function ReplaceDialog({ dir, files, conflicts, onClose }: { dir: string; files: File[]; conflicts: string[]; onClose: () => void }) {
-  const clash = new Set(conflicts)
-  const rest = files.filter((f) => !clash.has(f.name))
-  const n = conflicts.length
-  return (
-    <ChoiceDialog
-      open
-      onOpenChange={onClose}
-      title={n === 1 ? `Replace “${conflicts[0]}”?` : `Replace ${n} files?`}
-      description={
-        <>
-          {n === 1 ? 'A file with this name already exists' : 'Files with these names already exist'} here. Replacing keeps the name and
-          applies this folder’s encryption setting; the old content is gone.
-          {n > 1 && <span className="mt-2 block truncate font-mono text-xs">{conflicts.slice(0, 5).join(', ')}{n > 5 ? ', …' : ''}</span>}
-        </>
-      }
-      secondaryLabel={rest.length ? `Skip ${n === 1 ? 'it' : 'them'}` : 'Cancel'}
-      onSecondary={() => {
-        if (rest.length) enqueue(dir, rest)
-        onClose()
-      }}
-      primaryLabel="Replace"
-      onPrimary={() => {
-        enqueue(dir, files)
-        onClose()
-      }}
     />
   )
 }

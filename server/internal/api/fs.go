@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"xzdrive/internal/backend"
 	"xzdrive/internal/vfs"
 )
 
@@ -207,6 +208,29 @@ func (s *Server) deletePath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
+}
+
+// dedupe resolves several files or folders sharing one name.
+func (s *Server) dedupe(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string             `json:"path"`
+		Mode backend.DedupeMode `json:"mode"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	switch req.Mode {
+	case backend.DedupeRename, backend.DedupeNewest, backend.DedupeMerge:
+	default:
+		s.fail(w, r, badRequest("mode must be rename, newest or merge"))
+		return
+	}
+	if err := s.vfs.Dedupe(r.Context(), req.Path, req.Mode); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // --- search ---

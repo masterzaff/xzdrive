@@ -554,6 +554,29 @@ paths:
       responses:
         "204": { description: Deleted. }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/fs/dedupe:
+    post:
+      operationId: dedupe
+      summary: >-
+        Resolve several files (or folders) sharing one name in a folder, which
+        Google Drive allows. rename keeps all files, renaming all but the
+        newest to "name (1).ext"…; newest keeps the newest file and deletes the
+        others (Drive keeps them in its own trash); merge moves same-named
+        folders' contents into one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, mode]
+              properties:
+                path: { type: string }
+                mode: { type: string, enum: [rename, newest, merge] }
+      responses:
+        "204": { description: Resolved. }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/fs/policy:
     get:
       operationId: getPolicy
@@ -906,6 +929,12 @@ components:
         encryptPolicy:
           type: [boolean, "null"]
           description: A folder's own policy; absent/null = inherits.
+        duplicate:
+          type: boolean
+          description: >-
+            Another entry of the same kind has this name in the folder (Google
+            Drive allows it); the path is ambiguous until resolved with
+            /v1/fs/dedupe.
     EffectivePolicy:
       type: object
       required: [encrypt, source]

@@ -567,3 +567,68 @@ func TestRemoteCache(t *testing.T) {
 		t.Fatalf("detached mount still cached: %d bytes", cc.Size())
 	}
 }
+
+// dupBackend makes a local folder look like a Drive folder holding two
+// files named "a.txt".
+type dupBackend struct {
+	backend.Backend
+	modes []backend.DedupeMode
+}
+
+func (d *dupBackend) List(ctx context.Context, dir string) ([]backend.Entry, error) {
+	es, err := d.Backend.List(ctx, dir)
+	if err == nil && dir == "" && len(d.modes) == 0 {
+		for _, e := range es {
+			if e.Name == "a.txt" {
+				e.Version = "other"
+				es = append(es, e)
+				break
+			}
+		}
+	}
+	return es, err
+}
+
+func (d *dupBackend) Dedupe(_ context.Context, p string, mode backend.DedupeMode) error {
+	d.modes = append(d.modes, mode)
+	return nil
+}
+
+func TestDuplicates(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	dir := t.TempDir()
+	dup := &dupBackend{}
+	e.v.newBackend = func(ctx context.Context, name, _, _ string, _ map[string]string) (backend.Backend, error) {
+		b, err := backend.NewRclone(ctx, name, "local", dir, nil)
+		dup.Backend = b
+		return dup, err
+	}
+	if _, err := e.v.CreateMount(ctx, MountConfig{Name: "g", Type: "drive"}); err != nil {
+		t.Fatal(err)
+	}
+	e.put(t, "/g/a.txt", []byte("a"), nil)
+	e.put(t, "/g/b.txt", []byte("b"), nil)
+	es, err := e.v.List(ctx, "/g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dups []string
+	for _, x := range es {
+		if x.Duplicate {
+			dups = append(dups, x.Name)
+		}
+	}
+	if len(dups) != 2 || dups[0] != "a.txt" || dups[1] != "a.txt" {
+		t.Fatalf("duplicates = %v (entries %+v)", dups, es)
+	}
+	if err := e.v.Dedupe(ctx, "/g/a.txt", backend.DedupeRename); err != nil {
+		t.Fatal(err)
+	}
+	if len(dup.modes) != 1 || dup.modes[0] != backend.DedupeRename {
+		t.Fatalf("dedupe calls = %v", dup.modes)
+	}
+	if err := e.v.Dedupe(ctx, "/d/x", backend.DedupeRename); !errors.Is(err, backend.ErrUnsupported) {
+		t.Fatalf("dedupe on a local drive: %v", err)
+	}
+}

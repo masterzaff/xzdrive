@@ -165,6 +165,7 @@ func (s *Server) registerRoutes() {
 	auth("GET /v1/fs/policy", s.getPolicy)
 	auth("PUT /v1/fs/policy", s.setPolicy)
 	auth("POST /v1/fs/convert", s.convert)
+	auth("POST /v1/fs/dedupe", s.dedupe)
 	auth("POST /v1/fs/link", s.createLink)
 	auth("GET /v1/fs/thumb", s.thumbnail)
 
@@ -302,7 +303,7 @@ func errStatus(err error) (int, string) {
 		errors.Is(err, vfs.ErrBadMountName), errors.Is(err, vfs.ErrSizeMismatch),
 		errors.Is(err, backend.ErrIsDir), errors.Is(err, backend.ErrNotDir),
 		errors.Is(err, keys.ErrBadRecoveryKit), errors.Is(err, xzcrypt.ErrBadSealedKEK),
-		errors.Is(err, xzcrypt.ErrWeakArgon2):
+		errors.Is(err, xzcrypt.ErrWeakArgon2), errors.Is(err, backend.ErrUnsupported):
 		return http.StatusBadRequest, "bad_request"
 	case errors.Is(err, errUnauthorized), errors.Is(err, errWrongLogin), errors.Is(err, xzcrypt.ErrWrongKey):
 		return http.StatusUnauthorized, "unauthorized"

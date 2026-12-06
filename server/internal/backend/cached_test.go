@@ -264,3 +264,12 @@ func TestCachedWatch(t *testing.T) {
 		t.Fatalf("OnChanged = %v", changed)
 	}
 }
+
+func TestUniqueName(t *testing.T) {
+	taken := map[string]bool{"a.txt": true, "a (1).txt": true, ".env": true, "notes": true}
+	for in, want := range map[string]string{"a.txt": "a (2).txt", ".env": ".env (1)", "notes": "notes (1)", "b.txt": "b.txt"} {
+		if got := UniqueName(in, taken); got != want {
+			t.Errorf("UniqueName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -64,6 +64,10 @@ type Entry struct {
 	Version   string    `json:"version,omitempty"`
 	// EncryptPolicy is the explicit policy on a directory (nil = inherit).
 	EncryptPolicy *bool `json:"encryptPolicy,omitempty"`
+	// Duplicate is set when the folder holds another file (or folder) with
+	// this same name, which some providers allow; the path is ambiguous
+	// until the user resolves it (see Dedupe).
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 type VFS struct {
@@ -484,7 +488,53 @@ func (v *VFS) List(ctx context.Context, dir string) ([]Entry, error) {
 		}
 		return out[i].Name < out[j].Name
 	})
+	markDuplicates(out)
 	return out, nil
+}
+
+func markDuplicates(es []Entry) {
+	type key struct {
+		name  string
+		isDir bool
+	}
+	n := map[key]int{}
+	for _, e := range es {
+		n[key{e.Name, e.IsDir}]++
+	}
+	for i, e := range es {
+		es[i].Duplicate = n[key{e.Name, e.IsDir}] > 1
+	}
+}
+
+// Dedupe resolves files or folders sharing the name at p (see
+// backend.DedupeMode).
+func (v *VFS) Dedupe(ctx context.Context, p string, mode backend.DedupeMode) error {
+	m, rel, err := v.resolve(p)
+	if err != nil {
+		return err
+	}
+	if m == nil || rel == "" {
+		return ErrIsRoot
+	}
+	d, ok := m.B.(backend.Deduper)
+	if !ok {
+		return backend.ErrUnsupported
+	}
+	if err := d.Dedupe(ctx, rel, mode); err != nil {
+		return err
+	}
+	// Re-detect encryption for the path and refresh the folder in the index.
+	if err := v.st.DeleteFiles(ctx, m.ID, rel); err != nil {
+		return err
+	}
+	dir := path.Dir(rel)
+	if dir == "." {
+		dir = ""
+	}
+	if es, err := m.B.List(indexing(ctx), dir); err == nil {
+		_, _ = v.st.SyncDirNames(ctx, m.ID, dir, indexRows(m, dir, es))
+	}
+	return nil
 }
 
 // Stat returns one entry.

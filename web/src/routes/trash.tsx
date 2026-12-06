@@ -3,7 +3,7 @@ import { Lock, RotateCcw, Trash, X } from 'lucide-react'
 import { useState } from 'react'
 import { errorMessage } from '../api/client'
 import { ConfirmDialog } from '../components/overlays'
-import { formatDate, formatSize } from '../lib/format'
+import { formatDate, formatShortDate, formatSize } from '../lib/format'
 import { useEmptyTrash, usePurge, useRestore, useTrashList, type TrashItem } from '../lib/trash'
 import { Button, IconButton, Spinner } from '../lib/ui'
 import { EntryIcon } from './files'
@@ -52,7 +52,7 @@ export function TrashPage() {
               <tr>
                 <th className="h-9 border-b border-line px-4 font-medium">Name</th>
                 <th className="hidden w-56 border-b border-line px-3 font-medium md:table-cell">Was in</th>
-                <th className="hidden w-44 border-b border-line px-3 font-medium sm:table-cell">Deleted</th>
+                <th className="hidden w-36 border-b border-line px-3 font-medium sm:table-cell">Deleted</th>
                 <th className="w-24 border-b border-line px-3 text-right font-medium">Size</th>
                 <th className="w-24 border-b border-line" aria-label="Actions" />
               </tr>
@@ -75,7 +75,9 @@ export function TrashPage() {
                         {parentOf(t.path)}
                       </Link>
                     </td>
-                    <td className={`${cell} hidden font-mono text-xs text-muted sm:table-cell`}>{formatDate(t.deletedAt)}</td>
+                    <td className={`${cell} hidden font-mono text-xs whitespace-nowrap text-muted sm:table-cell`} title={formatDate(t.deletedAt)}>
+                      {formatShortDate(t.deletedAt)}
+                    </td>
                     <td className={`${cell} text-right font-mono text-xs text-muted`}>{t.isDir ? '—' : formatSize(t.size)}</td>
                     <td className={`${cell} text-right`}>
                       {busy ? (

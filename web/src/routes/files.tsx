@@ -39,8 +39,9 @@ import { openFile } from '../lib/actions'
 import { setCut, useCut } from '../lib/clipboard'
 import { useOpenDialog, type DuplicateGroup } from '../lib/dialogs'
 import { setDragPaths, useDropTarget } from '../lib/dnd'
+import { useMarquee } from '../lib/marquee'
 import { fromDrop } from '../lib/folderdrop'
-import { crumbs, formatDate, formatSize } from '../lib/format'
+import { crumbs, formatDate, formatShortDate, formatSize } from '../lib/format'
 import { useList, useMounts, useStatus } from '../lib/hooks'
 import { menuContentCls } from '../lib/styles'
 import { useMoveItems, useUploadFiles } from '../lib/transfer'
@@ -141,6 +142,18 @@ export function FilesPage({ path }: { path: string }) {
   }
   const toggle = (e: Entry) => select(e, { ctrlKey: true, metaKey: false, shiftKey: false })
 
+  // Rubber-band selection from empty space; with a modifier it adds to what
+  // was selected when the drag began.
+  const scroller = useRef<HTMLDivElement>(null)
+  const marqueeBase = useRef<ReadonlySet<string>>(EMPTY)
+  const marquee = useMarquee(scroller, {
+    enabled: !atRoot,
+    onStart: (additive) => {
+      marqueeBase.current = additive ? sel : EMPTY
+    },
+    onSelect: (keys) => setSel(new Set([...marqueeBase.current, ...keys])),
+  })
+
   const open = (e: Entry) => {
     if (e.isDir) navigate({ to: '/files/$', params: { _splat: toSplat(e.path) } })
     else if (!(e.encrypted && locked)) openFile(e.path, false)
@@ -211,8 +224,12 @@ export function FilesPage({ path }: { path: string }) {
 
   return (
     <div
+      ref={scroller}
       className="relative min-h-0 flex-1 overflow-y-auto"
-      onClick={() => setSel(EMPTY)}
+      {...marquee.handlers}
+      onClick={() => {
+        if (!marquee.consumeClick()) setSel(EMPTY)
+      }}
       onDragEnter={(ev) => {
         if (atRoot || !ev.dataTransfer.types.includes('Files')) return
         ev.preventDefault()
@@ -231,12 +248,19 @@ export function FilesPage({ path }: { path: string }) {
         uploadDrop(path)(ev)
       }}
     >
+      {marquee.box && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute z-20 rounded-sm border border-fg/50 bg-fg/10"
+          style={marquee.box}
+        />
+      )}
       {dragging > 0 && (
         <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-fg bg-surface/80 text-sm font-medium backdrop-blur-sm">
           Drop to upload to {path.slice(path.lastIndexOf('/') + 1)}
         </div>
       )}
-      <div className="mx-auto max-w-6xl px-4 pt-6 pb-10 sm:px-6">
+      <div className={`mx-auto max-w-6xl px-4 pt-6 sm:px-6 ${selected.length && !atRoot ? 'pb-28' : 'pb-10'}`}>
         <Breadcrumbs path={path} onDropPaths={(dir) => dropInto(dir)} />
         <div className="mt-2 mb-4 flex flex-wrap items-center gap-3">
           <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight">
@@ -337,7 +361,7 @@ export function FilesPage({ path }: { path: string }) {
                     </th>
                   )}
                   <th className={`h-9 border-b border-line font-medium ${atRoot ? 'px-4' : 'px-3'}`}>Name</th>
-                  <th className="hidden w-44 border-b border-line px-3 font-medium sm:table-cell">Modified</th>
+                  <th className="hidden w-36 border-b border-line px-3 font-medium sm:table-cell">Modified</th>
                   <th className="w-24 border-b border-line px-3 text-right font-medium">Size</th>
                   <th className="w-12 border-b border-line" aria-label="Actions" />
                 </tr>
@@ -362,8 +386,12 @@ export function FilesPage({ path }: { path: string }) {
 function BulkBar({ actions: a, onClear }: { actions: ReturnType<typeof useBulkActions>; onClear: () => void }) {
   const btn = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm hover:bg-hover disabled:opacity-40'
   return (
+    // Floats over the page so selecting never shifts the list; centred on
+    // the content area (the sidebar is w-60 from md up).
     <div
-      className="sticky top-2 z-10 mb-3 flex flex-wrap items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1.5 shadow-pop"
+      role="toolbar"
+      aria-label="Selection"
+      className="fixed bottom-6 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-xl border border-line bg-surface px-2 py-1.5 shadow-pop md:left-[calc(50%+7.5rem)] md:max-w-[calc(100vw-17rem)]"
       onClick={(ev) => ev.stopPropagation()}
     >
       <IconButton label="Clear selection" onClick={onClear}>
@@ -542,6 +570,7 @@ function useItem(p: ItemProps) {
     over: drop.over,
     props: {
       ...drop.props,
+      'data-item': p.entry.path,
       'aria-selected': p.selected,
       tabIndex: 0,
       draggable: !p.atRoot,
@@ -602,7 +631,9 @@ function Row(p: ItemProps) {
               )}
             </span>
           </td>
-          <td className={`${cell} hidden font-mono text-xs text-muted sm:table-cell`}>{formatDate(e.modTime)}</td>
+          <td className={`${cell} hidden font-mono text-xs whitespace-nowrap text-muted sm:table-cell`} title={formatDate(e.modTime)}>
+            {formatShortDate(e.modTime)}
+          </td>
           <td className={`${cell} text-right font-mono text-xs text-muted`}>{e.isDir ? '—' : formatSize(e.size)}</td>
           <td className={`${cell} text-right`}>
             <DropdownMenu.Root onOpenChange={(o) => o && !selected && p.onSelect({ ctrlKey: false, metaKey: false, shiftKey: false })}>

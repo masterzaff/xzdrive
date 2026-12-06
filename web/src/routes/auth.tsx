@@ -168,7 +168,7 @@ export function RecoveryKitPage({ kit, onDone }: { kit: string; onDone: () => vo
           If this server is lost, the recovery kit plus your encryption passphrase is the only way back into your
           encrypted files. Store it outside the server, e.g. in a password manager or printed.
         </p>
-        <pre className="overflow-x-auto rounded-md bg-sunken p-3 font-mono text-xs break-all whitespace-pre-wrap">
+        <pre data-native-menu className="overflow-x-auto rounded-md bg-sunken p-3 font-mono text-xs break-all whitespace-pre-wrap select-text">
           {kit}
         </pre>
         <div className="flex gap-2">

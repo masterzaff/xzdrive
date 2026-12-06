@@ -17,6 +17,16 @@ export function formatDate(iso: string): string {
   return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+/** Compact date for lists: the time today, "Sep 26" this year, else "May 25, 2021". */
+export function formatShortDate(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime()) || d.getFullYear() < 1971) return '—'
+  const now = new Date()
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { timeStyle: 'short' })
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return d.toLocaleDateString(undefined, { dateStyle: 'medium' })
+}
+
 /** "/a/b/c" → [{name:"a", path:"/a"}, {name:"b", path:"/a/b"}, ...] */
 export function crumbs(path: string): { name: string; path: string }[] {
   const parts = path.split('/').filter(Boolean)

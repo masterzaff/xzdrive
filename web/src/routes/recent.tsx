@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { Clock } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { openFile, parentOf } from '../lib/actions'
-import { formatDate } from '../lib/format'
+import { formatDate, formatShortDate } from '../lib/format'
 import { useClearRecent, useRecent } from '../lib/shortcuts'
 import { Button, Spinner } from '../lib/ui'
 import { EntryIcon } from './files'
@@ -79,7 +79,9 @@ export function RecentPage() {
                       </td>
                       <td className={`${cell} text-xs text-muted`}>
                         <span className="capitalize">{r.action}</span>{' '}
-                        <span className="font-mono">{formatDate(r.at)}</span>
+                        <span className="font-mono whitespace-nowrap" title={formatDate(r.at)}>
+                          {formatShortDate(r.at)}
+                        </span>
                       </td>
                     </tr>
                   )

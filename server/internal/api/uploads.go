@@ -397,7 +397,11 @@ func (m *uploads) put(meta uploadMeta) (vfs.Entry, error) {
 		}
 	}
 	enc := meta.Encrypt
-	return m.s.vfs.Put(m.ctx, meta.Path, f, meta.Size, vfs.PutOptions{Encrypt: &enc, ModTime: meta.ModTime})
+	e, err := m.s.vfs.Put(m.ctx, meta.Path, f, meta.Size, vfs.PutOptions{Encrypt: &enc, ModTime: meta.ModTime})
+	if err == nil {
+		m.s.vfs.NoteRecent(m.ctx, e.Path, vfs.RecentUploaded)
+	}
+	return e, err
 }
 
 func (m *uploads) cancel(u *upload) error {

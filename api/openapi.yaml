@@ -442,6 +442,65 @@ paths:
       responses:
         "204": { description: Revoked. }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/favorites:
+    get:
+      operationId: listFavorites
+      summary: Starred files and folders, in the order they were starred.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Favorite" }
+    post:
+      operationId: addFavorite
+      summary: >-
+        Star a file or folder (not a drive root). Favorites follow moves and
+        renames made through xzdrive and are dropped when the item is deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Favorite" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeFavorite
+      parameters:
+        - $ref: "#/components/parameters/Path"
+      responses:
+        "204": { description: Unstarred (or wasn't starred). }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/recent:
+    get:
+      operationId: listRecent
+      summary: >-
+        Files recently opened (a link was made) or uploaded through xzdrive,
+        newest first; the last 100 are kept.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RecentFile" }
+    delete:
+      operationId: clearRecent
+      responses:
+        "204": { description: Cleared. }
   /v1/trash:
     get:
       operationId: listTrash
@@ -740,6 +799,22 @@ components:
         createdAt: { type: string, format: date-time }
         lastUsedAt: { type: string, format: date-time }
         password: { type: string, description: Only in the response that creates it. }
+    Favorite:
+      type: object
+      required: [path, name, isDir, addedAt]
+      properties:
+        path: { type: string }
+        name: { type: string }
+        isDir: { type: boolean }
+        addedAt: { type: string, format: date-time }
+    RecentFile:
+      type: object
+      required: [path, name, action, at]
+      properties:
+        path: { type: string }
+        name: { type: string }
+        action: { type: string, enum: [opened, uploaded] }
+        at: { type: string, format: date-time }
     TrashItem:
       type: object
       required: [id, path, name, isDir, size, encrypted, deletedAt, available]

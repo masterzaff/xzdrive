@@ -62,6 +62,20 @@ CREATE TABLE IF NOT EXISTS names (            -- search index of every path on e
 	is_dir    INTEGER NOT NULL,
 	PRIMARY KEY (mount_id, path)
 );
+CREATE TABLE IF NOT EXISTS favorites (       -- starred files and folders, shown in the sidebar
+	mount_id INTEGER NOT NULL REFERENCES mounts(id) ON DELETE CASCADE,
+	path     TEXT NOT NULL,                 -- relative to the mount root
+	is_dir   INTEGER NOT NULL,
+	added_at INTEGER NOT NULL,
+	PRIMARY KEY (mount_id, path)
+);
+CREATE TABLE IF NOT EXISTS recent (          -- files recently opened or uploaded through xzdrive
+	mount_id INTEGER NOT NULL REFERENCES mounts(id) ON DELETE CASCADE,
+	path     TEXT NOT NULL,
+	action   TEXT NOT NULL,                 -- "opened" or "uploaded"
+	at       INTEGER NOT NULL,              -- unix ms
+	PRIMARY KEY (mount_id, path)
+);
 CREATE TABLE IF NOT EXISTS app_passwords (   -- WebDAV and other non-browser clients
 	id           TEXT PRIMARY KEY,
 	name         TEXT NOT NULL,

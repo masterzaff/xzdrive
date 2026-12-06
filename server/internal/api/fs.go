@@ -382,6 +382,7 @@ func (s *Server) createLink(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, badRequest("folders can't be downloaded"))
 		return
 	}
+	s.vfs.NoteRecent(r.Context(), e.Path, vfs.RecentOpened)
 	exp := time.Now().Add(s.cfg.LinkTTL).Truncate(time.Second)
 	tok := s.signLink(linkClaims{Path: e.Path, Download: req.Download, Expires: exp.Unix()})
 	writeJSON(w, http.StatusOK, map[string]any{"url": s.cfg.PublicURL + "/dl/" + tok, "expiresAt": exp.UTC()})

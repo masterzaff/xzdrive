@@ -170,6 +170,12 @@ func (s *Server) registerRoutes() {
 
 	auth("GET /v1/search", s.search)
 
+	auth("GET /v1/favorites", s.listFavorites)
+	auth("POST /v1/favorites", s.addFavorite)
+	auth("DELETE /v1/favorites", s.removeFavorite)
+	auth("GET /v1/recent", s.listRecent)
+	auth("DELETE /v1/recent", s.clearRecent)
+
 	auth("GET /v1/trash", s.listTrash)
 	auth("DELETE /v1/trash", s.emptyTrash)
 	auth("POST /v1/trash/{id}/restore", s.restoreTrash)

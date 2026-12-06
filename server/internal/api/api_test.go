@@ -905,6 +905,60 @@ func TestSearch(t *testing.T) {
 	e.expect(e.do("GET", "/v1/search?q=", nil, nil), 400)
 }
 
+func TestFavoritesAndRecent(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	e.upload("/disk/docs/a.txt", []byte("a"), nil)
+	e.upload("/disk/docs/b.txt", []byte("b"), nil)
+
+	var fav vfs.Favorite
+	e.expect(e.do("POST", "/v1/favorites", map[string]string{"path": "/disk/docs"}, &fav), 200)
+	if fav.Path != "/disk/docs" || !fav.IsDir || fav.Name != "docs" {
+		t.Fatalf("favorite = %+v", fav)
+	}
+	e.expect(e.do("POST", "/v1/favorites", map[string]string{"path": "/disk/docs/a.txt"}, nil), 200)
+	e.expect(e.do("POST", "/v1/favorites", map[string]string{"path": "/disk"}, nil), 400)
+	e.expect(e.do("POST", "/v1/favorites", map[string]string{"path": "/disk/nope"}, nil), 404)
+
+	// Opening a file makes it the most recent.
+	e.expect(e.do("POST", "/v1/fs/link", map[string]any{"path": "/disk/docs/a.txt"}, nil), 200)
+	var recent []vfs.RecentFile
+	e.expect(e.do("GET", "/v1/recent", nil, &recent), 200)
+	if len(recent) != 2 || recent[0].Path != "/disk/docs/a.txt" || recent[0].Action != "opened" ||
+		recent[1].Path != "/disk/docs/b.txt" || recent[1].Action != "uploaded" {
+		t.Fatalf("recent = %+v", recent)
+	}
+
+	// Both follow a rename of the folder...
+	e.expect(e.do("POST", "/v1/fs/move", map[string]string{"from": "/disk/docs", "to": "/disk/papers"}, nil), 204)
+	var favs []vfs.Favorite
+	e.expect(e.do("GET", "/v1/favorites", nil, &favs), 200)
+	if len(favs) != 2 || favs[0].Path != "/disk/papers" || favs[1].Path != "/disk/papers/a.txt" {
+		t.Fatalf("favorites after move = %+v", favs)
+	}
+	e.expect(e.do("GET", "/v1/recent", nil, &recent), 200)
+	if len(recent) != 2 || recent[0].Path != "/disk/papers/a.txt" {
+		t.Fatalf("recent after move = %+v", recent)
+	}
+
+	// ...and go away when it's trashed.
+	e.expect(e.do("POST", "/v1/fs/delete", map[string]string{"path": "/disk/papers/a.txt"}, nil), 200)
+	e.expect(e.do("GET", "/v1/favorites", nil, &favs), 200)
+	e.expect(e.do("GET", "/v1/recent", nil, &recent), 200)
+	if len(favs) != 1 || len(recent) != 1 {
+		t.Fatalf("after trash: favorites %+v, recent %+v", favs, recent)
+	}
+
+	e.expect(e.do("DELETE", "/v1/favorites?path=/disk/papers", nil, nil), 204)
+	e.expect(e.do("DELETE", "/v1/recent", nil, nil), 204)
+	e.expect(e.do("GET", "/v1/favorites", nil, &favs), 200)
+	e.expect(e.do("GET", "/v1/recent", nil, &recent), 200)
+	if len(favs) != 0 || len(recent) != 0 {
+		t.Fatalf("after clearing: favorites %+v, recent %+v", favs, recent)
+	}
+}
+
 func TestThumbnails(t *testing.T) {
 	e := newEnv(t)
 	e.setUp()

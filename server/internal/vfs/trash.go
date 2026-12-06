@@ -86,7 +86,7 @@ func (v *VFS) Trash(ctx context.Context, p string) (TrashItem, error) {
 		}
 		return TrashItem{}, err
 	}
-	v.indexDelete(ctx, m, rel)
+	v.pathGone(ctx, m, rel)
 	// Policies travel with the folder so a restore brings them back.
 	if err := v.st.DeleteFiles(ctx, m.ID, rel); err != nil {
 		return TrashItem{}, err

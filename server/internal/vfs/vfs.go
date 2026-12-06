@@ -754,7 +754,7 @@ func (v *VFS) Delete(ctx context.Context, p string) error {
 	if err := m.B.Delete(ctx, rel); err != nil {
 		return err
 	}
-	v.indexDelete(ctx, m, rel)
+	v.pathGone(ctx, m, rel)
 	if err := v.st.DeleteFiles(ctx, m.ID, rel); err != nil {
 		return err
 	}
@@ -784,7 +784,7 @@ func (v *VFS) Move(ctx context.Context, from, to string) error {
 	if err := mf.B.Move(ctx, relFrom, relTo); err != nil {
 		return err
 	}
-	v.indexMove(ctx, mf, relFrom, relTo)
+	v.pathMoved(ctx, mf, relFrom, relTo)
 	// Cached detection is keyed by path; let the new paths be re-detected.
 	if err := v.st.DeleteFiles(ctx, mf.ID, relFrom); err != nil {
 		return err

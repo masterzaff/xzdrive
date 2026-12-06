@@ -506,6 +506,125 @@ paths:
       operationId: clearRecent
       responses:
         "204": { description: Cleared. }
+  /v1/jobs:
+    get:
+      operationId: listJobs
+      summary: >-
+        Background jobs: queued, running and failed ones, plus the latest 50
+        finished (done or canceled), newest first. Poll while any is active.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Job" }
+    delete:
+      operationId: clearJobs
+      summary: Remove finished (done and canceled) jobs from the list.
+      responses:
+        "204": { description: Cleared. }
+  /v1/jobs/transfer:
+    post:
+      operationId: createTransfer
+      summary: >-
+        Copy or move files and folders in the background, also between
+        drives. Raw bytes are copied as stored, so encrypted files stay
+        encrypted and folder policies come along. A move deletes each source
+        file only after its copy is verified; within one drive it's a rename.
+        Each item's target must be free unless replace is set (a file is
+        overwritten, a folder is merged into). Failures that are likely to
+        pass (network, rate limits) are retried with backoff, and a retry
+        resumes after the files already done.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                move: { type: boolean }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 10000
+                  items: { $ref: "#/components/schemas/TransferItem" }
+      responses:
+        "201":
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/jobs/convert:
+    post:
+      operationId: createConvert
+      summary: >-
+        Encrypt or decrypt files in place in the background. Each path is a
+        file or a folder (everything under it); files already in the wanted
+        state are skipped. With setPolicy, each folder also gets that
+        encryption policy for new uploads. Needs encryption unlocked: while
+        locked, the job waits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paths, encrypt]
+              properties:
+                paths: { type: array, minItems: 1, maxItems: 10000, items: { type: string } }
+                encrypt: { type: boolean }
+                setPolicy: { type: boolean }
+      responses:
+        "201":
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/jobs/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: cancelJob
+      summary: >-
+        Stop a running job or drop a queued or failed one. Finished pieces
+        stay (files a canceled move already moved remain at the destination).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/jobs/{id}/retry:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: retryJob
+      summary: >-
+        Queue a failed or canceled job again with fresh attempts (it resumes
+        where it stopped), or start a job waiting out a backoff now.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/jobs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteJob
+      summary: Remove a job from the list (cancel it first if it's running).
+      responses:
+        "204": { description: Removed. }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/trash:
     get:
       operationId: listTrash
@@ -843,6 +962,40 @@ components:
         name: { type: string }
         action: { type: string, enum: [opened, uploaded] }
         at: { type: string, format: date-time }
+    TransferItem:
+      type: object
+      required: [from, to]
+      properties:
+        from: { type: string, example: /drive1/photos }
+        to: { type: string, example: /gdrive/photos }
+        replace: { type: boolean }
+    Job:
+      type: object
+      required: [id, kind, state, params, attempts, maxAttempts, progress, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [transfer, convert] }
+        state: { type: string, enum: [queued, running, done, failed, canceled] }
+        params: { type: object, description: "What the job was created with (transfer: move and items; convert: paths, encrypt, setPolicy)." }
+        attempts: { type: integer }
+        maxAttempts: { type: integer }
+        nextRunAt: { type: string, format: date-time, description: Set while a queued job waits for its next try. }
+        error: { type: string, description: The last error, as raised. }
+        reason: { type: string, description: The last error in plain words. }
+        progress:
+          type: object
+          required: [items, itemsDone, bytes, bytesDone]
+          properties:
+            items: { type: integer }
+            itemsDone: { type: integer }
+            bytes: { type: integer, format: int64 }
+            bytesDone: { type: integer, format: int64 }
+            current: { type: string, description: The path being worked on (running jobs only). }
+            currentBytes: { type: integer, format: int64, description: The current file's stored size. }
+            currentDone: { type: integer, format: int64, description: How much of the current file is done. }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
     TrashItem:
       type: object
       required: [id, path, name, isDir, size, encrypted, deletedAt, available]

@@ -11,6 +11,11 @@ export function useStatus() {
   return useQuery({
     queryKey: ['status'],
     queryFn: async () => unwrap(await api.GET('/v1/status')),
+    retry: false,
+    // While the server is unreachable, keep checking so the app comes back
+    // by itself.
+    refetchInterval: (q) => (q.state.status === 'error' ? 4000 : false),
+    refetchIntervalInBackground: true,
   })
 }
 

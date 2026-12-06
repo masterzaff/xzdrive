@@ -19,7 +19,12 @@ export function unwrap<T>(res: { data?: T; error?: unknown }): T {
   return res.data as T
 }
 
+/** fetch rejects with a TypeError when the server can't be reached at all. */
+export const isNetworkError = (err: unknown) => err instanceof TypeError
+
 export function errorMessage(err: unknown): string {
+  if (isNetworkError(err)) return 'Can’t reach the xzdrive server.'
+
   if (err && typeof err === 'object' && 'message' in err) return String(err.message)
   return String(err)
 }

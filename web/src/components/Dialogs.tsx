@@ -6,7 +6,7 @@ import { DialogContext, type DialogRequest } from '../lib/dialogs'
 import { googleRedirectUri, useConnectGoogle, useGoogleClient } from '../lib/google'
 import { Field } from '../lib/ui'
 import { ConfirmDialog, FormDialog } from './overlays'
-import { ConflictDialog, DuplicatesDialog, MoveToDialog } from './TransferDialogs'
+import { ConflictDialog, ConvertManyDialog, DuplicatesDialog, MoveToDialog } from './TransferDialogs'
 import { WebDavDialog } from './WebDavDialog'
 
 /** Owns the app's dialogs; children open them with useOpenDialog(). */
@@ -22,7 +22,8 @@ export function DialogHost({ children }: { children: ReactNode }) {
       {req?.kind === 'webdav' && <WebDavDialog onClose={close} />}
       {req?.kind === 'detach' && <DetachDialog mount={req.mount} onClose={close} />}
       {req?.kind === 'conflict' && <ConflictDialog {...req} onClose={close} />}
-      {req?.kind === 'moveTo' && <MoveToDialog paths={req.paths} onClose={close} />}
+      {req?.kind === 'moveTo' && <MoveToDialog paths={req.paths} copy={req.copy} onClose={close} />}
+      {req?.kind === 'convertMany' && <ConvertManyDialog items={req.items} onClose={close} />}
       {req?.kind === 'duplicates' && <DuplicatesDialog dir={req.dir} groups={req.groups} onClose={close} />}
     </DialogContext.Provider>
   )

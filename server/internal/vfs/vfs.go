@@ -745,6 +745,11 @@ func hexSum(h hash.Hash) string { return hex.EncodeToString(h.Sum(nil)) }
 // Convert encrypts or decrypts a file in place, keeping its path. It fails
 // with backend.ErrChanged if the file is modified elsewhere meanwhile.
 func (v *VFS) Convert(ctx context.Context, p string, encrypt bool) (Entry, error) {
+	return v.convert(ctx, p, encrypt, nil)
+}
+
+// convert is Convert, reporting the stored bytes it reads to onBytes.
+func (v *VFS) convert(ctx context.Context, p string, encrypt bool, onBytes func(int64)) (Entry, error) {
 	e, err := v.Stat(ctx, p)
 	if err != nil {
 		return Entry{}, err
@@ -765,16 +770,20 @@ func (v *VFS) Convert(ctx context.Context, p string, encrypt bool) (Entry, error
 		return Entry{}, err
 	}
 	defer raw.Close()
+	var src io.Reader = raw
+	if onBytes != nil {
+		src = &countingReader{r: raw, add: onBytes}
+	}
 
 	h := sha256.New()
 	var body io.Reader
 	var newSize int64
 	if encrypt {
-		ct := encryptStream(io.TeeReader(&exactReader{r: raw, left: e.Size}, h), kek)
+		ct := encryptStream(io.TeeReader(&exactReader{r: src, left: e.Size}, h), kek)
 		defer ct.Close()
 		body, newSize = ct, xzcrypt.CiphertextSize(e.Size)
 	} else {
-		body = io.TeeReader(&exactReader{r: xzcrypt.NewStreamReader(raw, kek), left: e.Size}, h)
+		body = io.TeeReader(&exactReader{r: xzcrypt.NewStreamReader(src, kek), left: e.Size}, h)
 		newSize = e.Size
 	}
 	be, err := m.B.Replace(ctx, rel, body, newSize, e.ModTime, e.Version)

@@ -9,7 +9,7 @@ import { fromDrop } from '../lib/folderdrop'
 import { useList, useMounts } from '../lib/hooks'
 import { useFavorites, useToggleFavorite } from '../lib/shortcuts'
 import { dialogOverlayCls } from '../lib/styles'
-import { useMoveItems, useUploadFiles } from '../lib/transfer'
+import { useTransfer, useUploadFiles } from '../lib/transfer'
 import { Spinner } from '../lib/ui'
 import { EntryIcon } from '../routes/files'
 import { MountIcon } from './Nav'
@@ -23,13 +23,13 @@ const rowCls =
 const activeCls = 'bg-hover font-medium text-fg'
 const overCls = 'bg-selected text-fg ring-1 ring-fg'
 
-/** Drop app items (move) or desktop files (upload) onto a folder. */
+/** Drop app items (move, or copy with Ctrl) or desktop files (upload) onto a folder. */
 function useFolderDrop(path: string, onHover?: () => void) {
-  const move = useMoveItems()
+  const transfer = useTransfer()
   const upload = useUploadFiles()
   return useDropTarget({
-    onPaths: (paths) => {
-      if (!paths.includes(path)) void move(paths, path)
+    onPaths: (paths, copy) => {
+      if (!paths.includes(path)) void transfer(paths, path, { copy })
     },
     onFiles: (ev: DragEvent) => void fromDrop(ev.dataTransfer).then((picked) => upload(path, picked)),
     onHover,

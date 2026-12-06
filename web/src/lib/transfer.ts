@@ -6,6 +6,7 @@ import { useOpenDialog } from './dialogs'
 import { topNames, type PickedFile } from './folderdrop'
 import { driveOf, isWithin, joinPath, uniqueName } from './names'
 import { queryClient } from './queryClient'
+import { startTransfer } from './jobs'
 import { enqueueItems } from './uploads'
 
 export type Resolution = 'keepBoth' | 'replace' | 'skip'
@@ -86,8 +87,12 @@ function useRefreshAfterMove() {
     )
 }
 
-/** Moves items into dest (same drive), asking once about name clashes. Undo-able. */
-export function useMoveItems() {
+/**
+ * Moves or copies items into dest, asking once about name clashes. A move
+ * within one drive is a quick rename here (with Undo); copies and moves
+ * between drives run as a background job.
+ */
+export function useTransfer() {
   const open = useOpenDialog()
   const refresh = useRefreshAfterMove()
 
@@ -106,15 +111,14 @@ export function useMoveItems() {
     return done
   }
 
-  return async (paths: string[], dest: string) => {
-    const items = [...new Set(paths)].filter((p) => parentOf(p) !== dest)
+  return async (paths: string[], dest: string, opts: { copy?: boolean } = {}) => {
+    const copy = !!opts.copy
+    const items = [...new Set(paths)].filter((p) => copy || parentOf(p) !== dest)
     if (!items.length) return
     if (dest === '/') return void toast.error('Pick a folder inside a drive.')
-    if (items.some((p) => p.split('/').length === 2)) return void toast.error('Drives themselves can’t be moved.')
-    if (items.some((p) => isWithin(dest, p))) return void toast.error('A folder can’t be moved into itself.')
-    if (items.some((p) => driveOf(p) !== driveOf(dest))) {
-      return void toast.error('Moving between drives isn’t available yet; it comes with background jobs.')
-    }
+    if (items.some((p) => p.split('/').length === 2)) return void toast.error(`Drives themselves can’t be ${copy ? 'copied' : 'moved'}.`)
+    if (items.some((p) => isWithin(dest, p))) return void toast.error(`A folder can’t be ${copy ? 'copied' : 'moved'} into itself.`)
+    const asJob = copy || items.some((p) => driveOf(p) !== driveOf(dest))
     let existing: Entry[]
     try {
       existing = await entriesOf(dest)
@@ -124,22 +128,33 @@ export function useMoveItems() {
     const kinds = new Map(existing.map((e) => [e.name, e.isDir]))
     const isDir = (p: string) =>
       queryClient.getQueryData<Entry[]>(['list', parentOf(p)])?.find((e) => e.path === p)?.isDir ?? false
-    const clash = items.filter((p) => kinds.has(baseName(p)))
+    // Copying into the item's own folder always makes a "name (1)" copy.
+    const self = (p: string) => parentOf(p) === dest
+    const clash = items.filter((p) => kinds.has(baseName(p)) && !self(p))
 
     const go = async (res: Resolution) => {
       const all = new Set([...kinds.keys(), ...items.map(baseName)])
-      const pairs: { from: string; to: string }[] = []
+      const pairs: { from: string; to: string; replace?: boolean }[] = []
       for (const p of items) {
         let name = baseName(p)
+        let replace = false
         if (kinds.has(name)) {
-          if (res === 'skip') continue
-          // Only a file can replace a file; anything else keeps both.
-          if (res === 'keepBoth' || isDir(p) || kinds.get(name)) {
+          if (res === 'skip' && !self(p)) continue
+          // Only like replaces like: a file a file, a folder (merged) a folder.
+          // A same-drive rename can't merge folders, so those keep both.
+          const same = isDir(p) === kinds.get(name) && (asJob || !isDir(p))
+          if (res === 'replace' && same && !self(p)) replace = true
+          else {
             name = uniqueName(name, all)
             all.add(name)
           }
         }
-        pairs.push({ from: p, to: joinPath(dest, name) })
+        pairs.push({ from: p, to: joinPath(dest, name), ...(replace ? { replace } : {}) })
+      }
+      if (!pairs.length) return
+      if (asJob) {
+        await startTransfer({ move: !copy, items: pairs })
+        return
       }
       const done = await moveAll(pairs)
       if (!done.length) return
@@ -152,15 +167,20 @@ export function useMoveItems() {
       })
     }
     if (!clash.length) return go('keepBoth')
+    const verb = copy ? 'Copy' : 'Move'
     open({
       kind: 'conflict',
       title: clash.length === 1 ? `“${baseName(clash[0])}” already exists in ${baseName(dest)}` : `${clash.length} names already exist in ${baseName(dest)}`,
       names: clash.map(baseName),
-      confirmLabel: 'Move',
+      confirmLabel: verb,
       choices: [
-        { value: 'keepBoth', label: 'Keep both', hint: `Move as “${uniqueName(baseName(clash[0]), new Set(kinds.keys()))}”` },
-        { value: 'replace', label: 'Replace', hint: 'Files overwrite same-named files; folders are kept as both' },
-        { value: 'skip', label: 'Skip', hint: 'Move only the rest' },
+        { value: 'keepBoth', label: 'Keep both', hint: `${verb} as “${uniqueName(baseName(clash[0]), new Set(kinds.keys()))}”` },
+        {
+          value: 'replace',
+          label: 'Replace',
+          hint: asJob ? 'Files overwrite same-named files; folders are merged' : 'Files overwrite same-named files; folders are kept as both',
+        },
+        { value: 'skip', label: 'Skip', hint: `${verb} only the rest` },
       ],
       onChoose: (v) => void go(v as Resolution),
     })

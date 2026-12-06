@@ -29,7 +29,8 @@ export type DialogRequest =
       confirmLabel: string
       onChoose: (value: string) => void
     }
-  | { kind: 'moveTo'; paths: string[] }
+  | { kind: 'moveTo'; paths: string[]; copy?: boolean }
+  | { kind: 'convertMany'; items: Entry[] }
   | { kind: 'duplicates'; dir: string; groups: DuplicateGroup[] }
 
 export const DialogContext = createContext<(d: DialogRequest) => void>(() => {})

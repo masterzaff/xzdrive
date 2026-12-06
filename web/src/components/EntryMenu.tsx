@@ -1,8 +1,9 @@
-import { Check, ChevronRight, Download, ExternalLink, FolderInput, FolderOpen, Lock, LockOpen, Pencil, ShieldCheck, Star, StarOff, Trash } from 'lucide-react'
+import { Check, ChevronRight, Copy, Download, ExternalLink, FolderInput, FolderOpen, Lock, LockOpen, Pencil, ShieldCheck, Star, StarOff, Trash } from 'lucide-react'
 import { ContextMenu, DropdownMenu } from 'radix-ui'
 import type { ReactNode } from 'react'
 import type { Entry } from '../api/client'
-import { openFile, useConvert, useSetPolicy } from '../lib/actions'
+import { openFile, useSetPolicy } from '../lib/actions'
+import { startConvert } from '../lib/jobs'
 import { useOpenDialog } from '../lib/dialogs'
 import { useFavoritePaths, useToggleFavorite } from '../lib/shortcuts'
 import { useMoveToTrash } from '../lib/trash'
@@ -40,7 +41,6 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
   const M = partsFor(kind)
   const open = useOpenDialog()
   const trash = useMoveToTrash()
-  const convert = useConvert()
   const setPolicy = useSetPolicy()
   const isMountRoot = entry.path.split('/').length === 2
   const sep = <M.Separator className={menuSepCls} />
@@ -49,6 +49,11 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
   const moveTo = (
     <Item M={M} icon={<FolderInput />} onSelect={() => open({ kind: 'moveTo', paths: [entry.path] })}>
       Move to…
+    </Item>
+  )
+  const copyTo = (
+    <Item M={M} icon={<Copy />} onSelect={() => open({ kind: 'moveTo', paths: [entry.path], copy: true })}>
+      Copy to…
     </Item>
   )
   const star = (
@@ -73,6 +78,7 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
           <>
             {star}
             {moveTo}
+            {copyTo}
             <Item M={M} icon={<Pencil />} onSelect={() => open({ kind: 'rename', entry })}>
               Rename
             </Item>
@@ -100,6 +106,9 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
                 </M.SubContent>
               </M.Portal>
             </M.Sub>
+            <Item M={M} icon={<Lock />} disabled={locked} onSelect={() => open({ kind: 'convertMany', items: [entry] })}>
+              Encrypt or decrypt contents…
+            </Item>
             {sep}
             <Item M={M} icon={<Trash />} danger onSelect={() => trash.mutate(entry.path)}>
               Move to trash
@@ -121,6 +130,7 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
       </Item>
       {star}
       {moveTo}
+      {copyTo}
       {sep}
       <Item M={M} icon={<Pencil />} onSelect={() => open({ kind: 'rename', entry })}>
         Rename
@@ -128,8 +138,8 @@ export function EntryMenuItems({ entry, kind, onOpen, locked }: {
       <Item
         M={M}
         icon={entry.encrypted ? <LockOpen /> : <Lock />}
-        disabled={locked || convert.isPending}
-        onSelect={() => convert.mutate({ path: entry.path, encrypt: !entry.encrypted })}
+        disabled={locked}
+        onSelect={() => void startConvert({ paths: [entry.path], encrypt: !entry.encrypted })}
       >
         {entry.encrypted ? 'Decrypt (store as plain)' : 'Encrypt'}
       </Item>

@@ -3,6 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import {
   ChevronRight,
   ClipboardPaste,
+  Copy,
   Download,
   EllipsisVertical,
   File,
@@ -36,7 +37,9 @@ import { useBulkActions } from '../lib/bulk'
 import { EntryMenuItems } from '../components/EntryMenu'
 import { MountIcon } from '../components/Nav'
 import { openFile } from '../lib/actions'
-import { setCut, useCut } from '../lib/clipboard'
+import { clearClip, useClip } from '../lib/clipboard'
+import { useConverting, type ConvertState } from '../lib/jobs'
+import { ConvertBadge } from '../components/ConvertBadge'
 import { useOpenDialog, type DuplicateGroup } from '../lib/dialogs'
 import { setDragPaths, useDropTarget } from '../lib/dnd'
 import { useMarquee } from '../lib/marquee'
@@ -44,7 +47,7 @@ import { fromDrop } from '../lib/folderdrop'
 import { crumbs, formatDate, formatShortDate, formatSize } from '../lib/format'
 import { useList, useMounts, useStatus } from '../lib/hooks'
 import { menuContentCls } from '../lib/styles'
-import { useMoveItems, useUploadFiles } from '../lib/transfer'
+import { useTransfer, useUploadFiles } from '../lib/transfer'
 import { Button, IconButton, Spinner } from '../lib/ui'
 
 const toSplat = (p: string) => p.slice(1)
@@ -88,8 +91,9 @@ export function FilesPage({ path }: { path: string }) {
   const locked = useStatus().data?.encryption !== 'unlocked'
   const mounts = useMounts()
   const upload = useUploadFiles()
-  const move = useMoveItems()
-  const cut = useCut()
+  const transfer = useTransfer()
+  const clip = useClip()
+  const converting = useConverting()
   const [dragging, setDragging] = useState(0)
   const [view, setViewState] = useState<View>(loadView)
   const setView = (v: View) => {
@@ -159,16 +163,17 @@ export function FilesPage({ path }: { path: string }) {
     else if (!(e.encrypted && locked)) openFile(e.path, false)
   }
   const paste = () => {
-    if (!cut.length || atRoot) return
-    void move(cut, path).then(() => setCut([]))
+    if (!clip.paths.length || atRoot) return
+    if (clip.mode === 'copy') void transfer(clip.paths, path, { copy: true })
+    else void transfer(clip.paths, path).then(clearClip)
   }
   const startDrag = (e: Entry, ev: DragEvent) => {
     const paths = sel.has(e.path) ? selected.map((x) => x.path) : [e.path]
     if (!sel.has(e.path)) setSel(new Set([e.path]))
     setDragPaths(ev, paths)
   }
-  const dropInto = (dir: string) => (paths: string[]) => {
-    if (!paths.includes(dir)) void move(paths, dir)
+  const dropInto = (dir: string) => (paths: string[], copy: boolean) => {
+    if (!paths.includes(dir)) void transfer(paths, dir, { copy })
   }
   const uploadDrop = (dir: string) => (ev: DragEvent) => void fromDrop(ev.dataTransfer).then((picked) => upload(dir, picked))
 
@@ -180,7 +185,8 @@ export function FilesPage({ path }: { path: string }) {
     if (k === 'escape' && sel.size) setSel(EMPTY)
     else if (mod && k === 'a') setSel(new Set(entries.map((e) => e.path)))
     else if (mod && k === 'x' && selected.length) bulk.cut()
-    else if (mod && k === 'v' && cut.length) paste()
+    else if (mod && k === 'c' && selected.length) bulk.copy()
+    else if (mod && k === 'v' && clip.paths.length) paste()
     else if ((k === 'delete' || (ev.metaKey && k === 'backspace')) && selected.length) bulk.trash()
     else if (k === 'f2' && selected.length === 1) openDialog({ kind: 'rename', entry: selected[0] })
     else return
@@ -205,9 +211,10 @@ export function FilesPage({ path }: { path: string }) {
   }, [entries])
 
   const mountType = (name: string) => mounts.data?.find((m) => m.name === name)?.type ?? 'local'
-  const cutSet = new Set(cut)
+  const cutSet = new Set(clip.mode === 'cut' ? clip.paths : [])
   const itemProps = (e: Entry) => ({
     entry: e,
+    converting: converting.get(e.path),
     selected: sel.has(e.path),
     multi: sel.size > 1 && sel.has(e.path),
     selection: selected,
@@ -268,13 +275,13 @@ export function FilesPage({ path }: { path: string }) {
           </h1>
           {!atRoot && <PolicyChip path={path} />}
           <div className="flex-1" />
-          {!atRoot && cut.length > 0 && (
+          {!atRoot && clip.paths.length > 0 && (
             <span className="flex items-center gap-1">
               <Button variant="plain" onClick={(ev) => { ev.stopPropagation(); paste() }}>
                 <ClipboardPaste className="size-4" />
-                Paste {cut.length === 1 ? 'here' : `${cut.length} items`}
+                Paste {clip.paths.length === 1 ? 'here' : `${clip.paths.length} items`}
               </Button>
-              <IconButton label="Clear cut items" onClick={(ev) => { ev.stopPropagation(); setCut([]) }}>
+              <IconButton label={clip.mode === 'cut' ? 'Clear cut items' : 'Clear copied items'} onClick={(ev) => { ev.stopPropagation(); clearClip() }}>
                 <X className="size-4" />
               </IconButton>
             </span>
@@ -407,6 +414,12 @@ function BulkBar({ actions: a, onClear }: { actions: ReturnType<typeof useBulkAc
       <button className={btn} onClick={a.cut} title="Ctrl+X">
         <Scissors className="size-4 text-muted" /> Cut
       </button>
+      <button className={btn} onClick={a.copy} title="Ctrl+C">
+        <Copy className="size-4 text-muted" /> Copy
+      </button>
+      <button className={btn} disabled={a.locked} onClick={a.convert} title={a.locked ? 'Unlock encryption first' : undefined}>
+        <ShieldCheck className="size-4 text-muted" /> Encryption…
+      </button>
       <button className={btn} onClick={() => void a.star()}>
         <Star className="size-4 text-muted" /> {a.allStarred ? 'Unstar' : 'Star'}
       </button>
@@ -470,7 +483,7 @@ function RefreshButton({ path }: { path: string }) {
   )
 }
 
-function Breadcrumbs({ path, onDropPaths }: { path: string; onDropPaths: (dir: string) => (paths: string[]) => void }) {
+function Breadcrumbs({ path, onDropPaths }: { path: string; onDropPaths: (dir: string) => (paths: string[], copy: boolean) => void }) {
   const parts = crumbs(path)
   if (!parts.length) return <div className="h-5" />
   return (
@@ -488,7 +501,7 @@ function Breadcrumbs({ path, onDropPaths }: { path: string; onDropPaths: (dir: s
   )
 }
 
-function Crumb({ path, name, current, onDropPaths }: { path: string; name: string; current: boolean; onDropPaths?: (paths: string[]) => void }) {
+function Crumb({ path, name, current, onDropPaths }: { path: string; name: string; current: boolean; onDropPaths?: (paths: string[], copy: boolean) => void }) {
   // Every crumb but the folder you're in takes drops.
   const drop = useDropTarget({ onPaths: onDropPaths ?? (() => {}), disabled: current || !onDropPaths })
   return (
@@ -541,13 +554,14 @@ interface ItemProps {
   multi: boolean
   selection: Entry[]
   cut: boolean
+  converting?: ConvertState
   locked: boolean
   atRoot: boolean
   onSelect: (m: Mods) => void
   onToggle: () => void
   onOpen: () => void
   onDragStart: (ev: DragEvent) => void
-  onDropPaths?: (paths: string[]) => void
+  onDropPaths?: (paths: string[], copy: boolean) => void
   onDropFiles?: (ev: DragEvent) => void
 }
 
@@ -614,9 +628,10 @@ function Row(p: ItemProps) {
             <span className="flex min-w-0 items-center gap-3">
               {icon}
               <span className="truncate">{e.name}</span>
-              {e.encrypted && (
+              {e.encrypted && !p.converting && (
                 <Lock className={`size-3.5 shrink-0 ${locked ? 'text-muted' : 'text-enc'}`} aria-label="Encrypted on the provider" />
               )}
+              {p.converting && <ConvertBadge s={p.converting} />}
               {e.duplicate && (
                 <span className="shrink-0 rounded-full border border-warn-line bg-warn-soft px-2 text-xs leading-5">duplicate name</span>
               )}
@@ -706,8 +721,12 @@ function Tile(p: ItemProps) {
               {e.name}
             </span>
             {e.duplicate && <TriangleAlert className="size-3.5 shrink-0" aria-label="Duplicate name" />}
-            {e.encrypted && (
-              <Lock className={`size-3.5 shrink-0 ${locked ? 'text-muted' : 'text-enc'}`} aria-label="Encrypted on the provider" />
+            {p.converting ? (
+              <ConvertBadge s={p.converting} compact={p.converting.pct == null} />
+            ) : (
+              e.encrypted && (
+                <Lock className={`size-3.5 shrink-0 ${locked ? 'text-muted' : 'text-enc'}`} aria-label="Encrypted on the provider" />
+              )
             )}
           </div>
           <DropdownMenu.Root onOpenChange={(o) => o && !selected && p.onSelect({ ctrlKey: false, metaKey: false, shiftKey: false })}>

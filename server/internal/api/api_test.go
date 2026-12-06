@@ -1087,3 +1087,73 @@ func TestWebDAV(t *testing.T) {
 		t.Fatalf("revoked password still works: %d", resp.StatusCode)
 	}
 }
+
+func TestJobs(t *testing.T) {
+	e := startEnv(t, t.TempDir())
+	e.setUp()
+	e.mount("disk", false)
+	other := filepath.Join(e.dir, "other")
+	os.MkdirAll(other, 0o700)
+	e.expect(e.do("POST", "/v1/mounts", map[string]any{"name": "other", "type": "local", "root": other}, nil), 201)
+	data := pattern(5000)
+	e.upload("/disk/docs/a.bin", data, ptr(true))
+
+	type job struct {
+		ID       string `json:"id"`
+		State    string `json:"state"`
+		Reason   string `json:"reason"`
+		Progress struct {
+			Items, ItemsDone int
+		} `json:"progress"`
+	}
+	wait := func(id string) job {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			var js []job
+			e.expect(e.do("GET", "/v1/jobs", nil, &js), 200)
+			for _, j := range js {
+				if j.ID == id && j.State != "queued" && j.State != "running" {
+					return j
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("job %s never finished: %+v", id, js)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	var j job
+	e.expect(e.do("POST", "/v1/jobs/transfer", map[string]any{
+		"move": true, "items": []map[string]any{{"from": "/disk/docs", "to": "/other/docs"}},
+	}, &j), 201)
+	if j = wait(j.ID); j.State != "done" || j.Progress.ItemsDone != 1 {
+		t.Fatalf("move job: %+v", j)
+	}
+	var st vfs.Entry
+	e.expect(e.do("GET", "/v1/fs/stat?path=/other/docs/a.bin", nil, &st), 200)
+	if !st.Encrypted || st.Size != int64(len(data)) {
+		t.Fatalf("moved file: %+v", st)
+	}
+	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/docs", nil, nil), 404)
+
+	// A missing source fails for good, with a reason.
+	e.expect(e.do("POST", "/v1/jobs/transfer", map[string]any{
+		"items": []map[string]any{{"from": "/disk/nope", "to": "/other/nope"}},
+	}, &j), 201)
+	if j = wait(j.ID); j.State != "failed" || j.Reason == "" {
+		t.Fatalf("failing job: %+v", j)
+	}
+	e.expect(e.do("POST", "/v1/jobs/"+j.ID+"/retry", nil, nil), 200)
+	wait(j.ID)
+	e.expect(e.do("DELETE", "/v1/jobs/"+j.ID, nil, nil), 204)
+	e.expect(e.do("DELETE", "/v1/jobs/"+j.ID, nil, nil), 404)
+	e.expect(e.do("DELETE", "/v1/jobs", nil, nil), 204)
+	var js []job
+	e.expect(e.do("GET", "/v1/jobs", nil, &js), 200)
+	if len(js) != 0 {
+		t.Fatalf("after clear: %+v", js)
+	}
+	e.expect(e.do("POST", "/v1/jobs/transfer", map[string]any{"items": []any{}}, nil), 400)
+}

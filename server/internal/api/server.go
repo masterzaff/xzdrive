@@ -24,6 +24,7 @@ import (
 	"golang.org/x/oauth2/google"
 
 	"xzdrive/internal/backend"
+	"xzdrive/internal/jobs"
 	"xzdrive/internal/keys"
 	"xzdrive/internal/store"
 	"xzdrive/internal/thumb"
@@ -70,6 +71,7 @@ type Server struct {
 	routes  []string // "METHOD /pattern", for the spec contract test
 	limiter *limiter
 	uploads *uploads
+	jobs    *jobs.Runner
 	linkKey []byte
 
 	connects connects
@@ -124,6 +126,9 @@ func New(ctx context.Context, cfg Config, st *store.Store, km *keys.Manager, v *
 	if s.uploads, err = newUploads(ctx, s); err != nil {
 		return nil, err
 	}
+	if err := s.startJobs(ctx); err != nil {
+		return nil, err
+	}
 	s.registerRoutes()
 	return s, nil
 }
@@ -176,6 +181,14 @@ func (s *Server) registerRoutes() {
 	auth("DELETE /v1/favorites", s.removeFavorite)
 	auth("GET /v1/recent", s.listRecent)
 	auth("DELETE /v1/recent", s.clearRecent)
+
+	auth("GET /v1/jobs", s.listJobs)
+	auth("DELETE /v1/jobs", s.clearJobs)
+	auth("POST /v1/jobs/transfer", s.createTransfer)
+	auth("POST /v1/jobs/convert", s.createConvert)
+	auth("POST /v1/jobs/{id}/cancel", s.cancelJob)
+	auth("POST /v1/jobs/{id}/retry", s.retryJob)
+	auth("DELETE /v1/jobs/{id}", s.deleteJob)
 
 	auth("GET /v1/trash", s.listTrash)
 	auth("DELETE /v1/trash", s.emptyTrash)
@@ -301,7 +314,7 @@ func errStatus(err error) (int, string) {
 	case errors.Is(err, errBadRequest),
 		errors.Is(err, vfs.ErrBadPath), errors.Is(err, vfs.ErrIsRoot), errors.Is(err, vfs.ErrCrossMount),
 		errors.Is(err, vfs.ErrBadMountName), errors.Is(err, vfs.ErrSizeMismatch),
-		errors.Is(err, backend.ErrIsDir), errors.Is(err, backend.ErrNotDir),
+		errors.Is(err, backend.ErrIsDir), errors.Is(err, backend.ErrNotDir), errors.Is(err, jobs.ErrUnknownKind),
 		errors.Is(err, keys.ErrBadRecoveryKit), errors.Is(err, xzcrypt.ErrBadSealedKEK),
 		errors.Is(err, xzcrypt.ErrWeakArgon2), errors.Is(err, backend.ErrUnsupported):
 		return http.StatusBadRequest, "bad_request"
@@ -313,7 +326,8 @@ func errStatus(err error) (int, string) {
 		return http.StatusNotFound, "not_found"
 	case errors.Is(err, backend.ErrChanged):
 		return http.StatusConflict, "changed"
-	case errors.Is(err, backend.ErrExists), errors.Is(err, vfs.ErrMountExists), errors.Is(err, errBusy):
+	case errors.Is(err, backend.ErrExists), errors.Is(err, vfs.ErrMountExists), errors.Is(err, errBusy),
+		errors.Is(err, jobs.ErrRunning):
 		return http.StatusConflict, "conflict"
 	case errors.Is(err, keys.ErrNotSetUp), errors.Is(err, errNotSetUp):
 		return http.StatusConflict, "not_set_up"

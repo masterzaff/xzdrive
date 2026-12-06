@@ -4,13 +4,14 @@ import { HardDriveDownload, Lock, LockOpen, LogOut, Menu, Search } from 'lucide-
 import { DropdownMenu } from 'radix-ui'
 import { useState } from 'react'
 import { Toaster } from 'sonner'
-import { API_URL, api, errorMessage, unwrap } from './api/client'
+import { api, errorMessage, isNetworkError, unwrap } from './api/client'
 import { DialogHost } from './components/Dialogs'
+import { OfflineBanner, OfflinePage } from './components/Offline'
 import { useOpenDialog } from './lib/dialogs'
 import { DriveSwitcher, NewMenu } from './components/Nav'
 import { SearchBox } from './components/SearchBox'
 import { Sidebar, SidebarDrawer } from './components/Sidebar'
-import { UploadPanel } from './components/UploadPanel'
+import { ActivityPanel } from './components/ActivityPanel'
 import { useInvalidateStatus, useStatus } from './lib/hooks'
 import { menuContentCls, menuItemCls, menuSepCls } from './lib/styles'
 import { Button, Spinner } from './lib/ui'
@@ -32,15 +33,17 @@ export function Shell() {
         <Spinner className="size-6" />
       </div>
     )
-  } else if (status.isError) {
+  } else if (!status.data && isNetworkError(status.error)) {
+    body = <OfflinePage checking={status.isFetching} onRetry={() => void status.refetch()} />
+  } else if (!status.data) {
     body = (
-      <div className="space-y-3 p-6">
-        <p className="text-danger">
-          Can’t reach the xzdrive server at {API_URL}: {errorMessage(status.error)}
-        </p>
-        <Button variant="plain" onClick={() => status.refetch()}>
-          Try again
-        </Button>
+      <div className="flex min-h-dvh items-center justify-center p-4">
+        <div className="max-w-sm space-y-4 text-center">
+          <p className="text-danger">The server answered with an error: {errorMessage(status.error)}</p>
+          <Button variant="plain" onClick={() => status.refetch()}>
+            Try again
+          </Button>
+        </div>
       </div>
     )
   } else if (!status.data.setUp) {
@@ -53,6 +56,7 @@ export function Shell() {
       <DialogHost>
         <div className="flex h-dvh flex-col">
           <TopBar locked={locked} onMenu={() => setDrawer(true)} />
+          {status.isError && isNetworkError(status.error) && <OfflineBanner checking={status.isFetching} onRetry={() => void status.refetch()} />}
           {status.data.encryption === 'locked' && <UnlockBanner />}
           <div className="flex min-h-0 flex-1">
             <aside className="hidden w-60 shrink-0 border-r border-line md:block">
@@ -64,7 +68,7 @@ export function Shell() {
           </div>
         </div>
         <SidebarDrawer open={drawer} onOpenChange={setDrawer} />
-        <UploadPanel />
+        <ActivityPanel />
       </DialogHost>
     )
   }

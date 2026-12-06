@@ -13,6 +13,9 @@ export function setDragPaths(ev: DragEvent, paths: string[]) {
 export const isAppDrag = (ev: DragEvent) => ev.dataTransfer.types.includes(MIME)
 export const isFileDrag = (ev: DragEvent) => ev.dataTransfer.types.includes('Files')
 
+/** Holding Ctrl (Alt/Option on a Mac) while dropping copies instead of moving. */
+export const isCopy = (ev: DragEvent) => ev.ctrlKey || ev.altKey
+
 export function getDragPaths(ev: DragEvent): string[] {
   try {
     const v = JSON.parse(ev.dataTransfer.getData(MIME)) as unknown
@@ -28,7 +31,8 @@ export function getDragPaths(ev: DragEvent): string[] {
  * after a pause (to spring folders open).
  */
 export function useDropTarget(opts: {
-  onPaths: (paths: string[]) => void
+  /** copy: Ctrl (or Alt/Option) was held on drop. */
+  onPaths: (paths: string[], copy: boolean) => void
   onFiles?: (ev: DragEvent) => void
   onHover?: () => void
   disabled?: boolean
@@ -58,7 +62,7 @@ export function useDropTarget(opts: {
         if (!accepts(ev)) return
         ev.preventDefault()
         ev.stopPropagation()
-        ev.dataTransfer.dropEffect = 'move'
+        ev.dataTransfer.dropEffect = isAppDrag(ev) && isCopy(ev) ? 'copy' : 'move'
       },
       onDragLeave: (ev: DragEvent) => {
         if (!accepts(ev)) return
@@ -70,7 +74,7 @@ export function useDropTarget(opts: {
         ev.preventDefault()
         ev.stopPropagation()
         leave()
-        if (isAppDrag(ev)) opts.onPaths(getDragPaths(ev))
+        if (isAppDrag(ev)) opts.onPaths(getDragPaths(ev), isCopy(ev))
         else opts.onFiles?.(ev)
       },
     },

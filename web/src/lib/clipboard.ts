@@ -1,22 +1,28 @@
 import { useSyncExternalStore } from 'react'
 
-// Items cut with Ctrl+X, waiting for Ctrl+V. (Copy arrives with jobs.)
-let cut: string[] = []
+/** Items cut (Ctrl+X) or copied (Ctrl+C), waiting for Ctrl+V. */
+export interface Clip {
+  paths: string[]
+  mode: 'cut' | 'copy'
+}
+
+const EMPTY: Clip = { paths: [], mode: 'cut' }
+let clip: Clip = EMPTY
 const listeners = new Set<() => void>()
 
-export function setCut(paths: string[]) {
-  cut = paths
+export function setClip(paths: string[], mode: Clip['mode']) {
+  clip = paths.length ? { paths, mode } : EMPTY
   listeners.forEach((l) => l())
 }
 
-export const getCut = () => cut
+export const clearClip = () => setClip([], 'cut')
 
-export function useCut(): string[] {
+export function useClip(): Clip {
   return useSyncExternalStore(
     (l) => {
       listeners.add(l)
       return () => listeners.delete(l)
     },
-    () => cut,
+    () => clip,
   )
 }

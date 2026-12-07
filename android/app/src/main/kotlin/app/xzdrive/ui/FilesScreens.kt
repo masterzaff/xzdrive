@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.History
@@ -180,6 +181,8 @@ fun HomeScreen(nav: NavHostController) {
                             leadingIcon = { Icon(Icons.Outlined.StarBorder, null, Modifier.size(16.dp)) })
                         AssistChip(onClick = { nav.navigate(Routes.RECENT) }, label = { Text("Recent") },
                             leadingIcon = { Icon(Icons.Outlined.History, null, Modifier.size(16.dp)) })
+                        AssistChip(onClick = { nav.navigate(Routes.TRASH) }, label = { Text("Trash") },
+                            leadingIcon = { Icon(Icons.Outlined.Delete, null, Modifier.size(16.dp)) })
                     }
                 }
                 item { LockedBanner() }

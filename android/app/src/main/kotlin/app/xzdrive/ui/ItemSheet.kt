@@ -236,9 +236,9 @@ fun ItemSheet(e: Entry, nav: NavHostController, onDismiss: () -> Unit, onChanged
         AlertDialog(
             onDismissRequest = { trashing = false; onDismiss() },
             title = { Text("Move to trash?") },
-            text = { Text("${e.name} can be restored from the trash in the web app for 30 days.") },
+            text = { Text("${e.name} can be restored from Trash for 30 days.") },
             confirmButton = {
-                TextButton(onClick = { trashing = false; act("Moved to trash") { app.api.trash(e.path) } }) {
+                TextButton(onClick = { trashing = false; onDismiss(); trashWithUndo(app, snack, listOf(e), onChanged) }) {
                     Text("Move to trash", color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -253,4 +253,32 @@ private suspend fun convertFolder(app: AppState, path: String, encrypt: Boolean)
         put("encrypt", encrypt)
         put("setPolicy", true)
     })
+}
+
+/** Moves items to the trash one by one, then offers one Undo for all of them. */
+fun trashWithUndo(app: AppState, snack: androidx.compose.material3.SnackbarHostState, list: List<Entry>, onChanged: () -> Unit) {
+    app.bg.launch {
+        val done = mutableListOf<app.xzdrive.data.TrashItem>()
+        var why: String? = null
+        for (e in list) {
+            app.guard { app.api.trash(e.path) }.onSuccess { done += it }.onFailure { if (why == null) why = it.friendly() }
+        }
+        done.forEach { ListCache.map.remove(parentOf(it.path)) }
+        onChanged()
+        val failed = list.size - done.size
+        if (done.isEmpty()) {
+            snack.showSnackbar(why ?: "Couldn't move to trash")
+            return@launch
+        }
+        val msg = (if (done.size == 1) "Moved “${done[0].name}” to trash" else "Moved ${count(done.size)} to trash") +
+            (if (failed > 0) ". $failed failed: $why" else "")
+        val r = snack.showSnackbar(msg, actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Long)
+        if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+            for (t in done.asReversed()) {
+                app.guard { app.api.restore(t.id) }.onFailure { snack.showSnackbar(it.friendly()) }
+            }
+            done.forEach { ListCache.map.remove(parentOf(it.path)) }
+            onChanged()
+        }
+    }
 }

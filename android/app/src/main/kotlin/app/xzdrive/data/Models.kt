@@ -109,3 +109,17 @@ data class Policy(val encrypt: Boolean, val source: String, val from: String? = 
 
 /** One item of a copy or move: [to] is the full new path. */
 data class Transfer(val from: String, val to: String, val replace: Boolean = false)
+
+@Serializable
+data class TrashItem(
+    val id: String,
+    /** Where it was. */
+    val path: String,
+    val name: String,
+    val isDir: Boolean,
+    val size: Long = -1,
+    val encrypted: Boolean = false,
+    val deletedAt: String,
+    /** False while its drive can't be reached. */
+    val available: Boolean = true,
+)

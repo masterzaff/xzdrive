@@ -106,7 +106,6 @@ fun SelectionBar(sel: Selection, all: List<Entry>, onChanged: () -> Unit) {
     val app = LocalApp.current
     val snack = LocalSnack.current
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var trashing by remember { mutableStateOf<List<Entry>?>(null) }
     var starred by remember { mutableStateOf<Set<String>?>(null) }
@@ -120,8 +119,8 @@ fun SelectionBar(sel: Selection, all: List<Entry>, onChanged: () -> Unit) {
 
     /** One call per item; a summary at the end. */
     fun each(list: List<Entry>, done: (Int) -> String, block: suspend (Entry) -> Unit) {
-        sel.clear()
-        scope.launch {
+        sel.clear() // this bar goes away with it, so the work runs in the app's scope
+        app.bg.launch {
             var failed = 0
             var why: String? = null
             for (e in list) {
@@ -136,7 +135,7 @@ fun SelectionBar(sel: Selection, all: List<Entry>, onChanged: () -> Unit) {
     /** One background job for them all. */
     fun job(done: String, block: suspend () -> Unit) {
         sel.clear()
-        scope.launch {
+        app.bg.launch {
             app.guard { block() }
                 .onSuccess { snack.showSnackbar(done) }
                 .onFailure { snack.showSnackbar(it.friendly()) }
@@ -201,11 +200,12 @@ fun SelectionBar(sel: Selection, all: List<Entry>, onChanged: () -> Unit) {
         AlertDialog(
             onDismissRequest = { trashing = null },
             title = { Text(if (list.size == 1) "Move “${list[0].name}” to trash?" else "Move ${count(list.size)} to trash?") },
-            text = { Text("They can be restored from the trash for 30 days.") },
+            text = { Text("They can be restored from Trash for 30 days.") },
             confirmButton = {
                 TextButton(onClick = {
                     trashing = null
-                    each(list, { "Moved ${count(it)} to trash" }) { app.api.trash(it.path) }
+                    sel.clear()
+                    trashWithUndo(app, snack, list, onChanged)
                 }) { Text("Move to trash", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { trashing = null }) { Text("Cancel") } },
@@ -290,7 +290,7 @@ fun MoveBar(dir: String?, onMoved: () -> Unit = {}) {
         Moving.clear()
         if (pairs.isEmpty()) return
         busy = true
-        scope.launch {
+        app.bg.launch {
             // Copies, other drives and replacing run as a job; a plain move within a drive is a rename.
             if (plan.copy || plan.crossDrive || pairs.any { it.replace }) {
                 app.guard { app.api.transfer(!plan.copy, pairs) }

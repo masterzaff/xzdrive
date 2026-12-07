@@ -4,6 +4,19 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// The version comes from git, like the server's: the latest v* tag as the name
+// (with "-N-gHASH" for builds after it, "-dirty" with uncommitted changes), and
+// the commit count as the code, so each new build installs as an update.
+fun git(vararg args: String): String? = runCatching {
+    providers.exec {
+        commandLine("git", *args)
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim().ifEmpty { null }
+}.getOrNull()
+
+val gitVersion = git("describe", "--tags", "--match", "v*", "--dirty")?.removePrefix("v") ?: "0.0.0-dev"
+val gitBuild = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+
 android {
     namespace = "app.xzdrive"
     compileSdk {
@@ -14,8 +27,8 @@ android {
         applicationId = "app.xzdrive"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = gitBuild
+        versionName = gitVersion
     }
 
     buildTypes {

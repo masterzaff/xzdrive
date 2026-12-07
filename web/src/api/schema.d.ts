@@ -900,7 +900,16 @@ export interface components {
         Settings: {
             backup: {
                 enabled: boolean;
+                /**
+                 * @description interval: every everyHours hours. daily: once a day at dailyAt; a missed one (server off or locked) runs as soon as it can.
+                 * @enum {string}
+                 */
+                schedule: "interval" | "daily";
                 everyHours: number;
+                /** @description HH:MM, for the daily schedule. */
+                dailyAt: string;
+                /** @description IANA time zone for dailyAt, e.g. Asia/Jakarta; empty means the server's. */
+                timeZone: string;
                 keep: number;
                 /** @description Write backups to the server's backup folder. */
                 server: boolean;

@@ -1164,10 +1164,16 @@ components:
       properties:
         backup:
           type: object
-          required: [enabled, everyHours, keep, server, drives]
+          required: [enabled, schedule, everyHours, dailyAt, timeZone, keep, server, drives]
           properties:
             enabled: { type: boolean }
+            schedule:
+              type: string
+              enum: [interval, daily]
+              description: "interval: every everyHours hours. daily: once a day at dailyAt; a missed one (server off or locked) runs as soon as it can."
             everyHours: { type: integer, minimum: 1, maximum: 168 }
+            dailyAt: { type: string, pattern: '^\d{2}:\d{2}$', description: "HH:MM, for the daily schedule." }
+            timeZone: { type: string, description: "IANA time zone for dailyAt, e.g. Asia/Jakarta; empty means the server's." }
             keep: { type: integer, minimum: 1, maximum: 100 }
             server: { type: boolean, description: Write backups to the server's backup folder. }
             drives: { type: array, maxItems: 10, items: { type: string }, description: Drive folders, e.g. /gdrive/backups. }

@@ -38,7 +38,8 @@ cd web
 VITE_API_URL=https://api.drive.example.com pnpm build
 ```
 
-- The compose file's `web` service serves `web/dist/` with Caddy (`web/Caddyfile`). You can also host `web/dist/` anywhere, as long as unknown paths fall back to `index.html`, since it's a single-page app.
+- **Cloudflare Pages** (what drive.fhi.me uses): connect the GitHub repo with root directory `web`, build command `pnpm build`, output directory `dist`, and the environment variables `VITE_API_URL`, `NODE_VERSION=24.19.0` and `PNPM_VERSION=12.15.0`. Pages sends unknown paths to `index.html` on its own, and `web/public/_headers` sets the asset caching.
+- Or use the compose file's `web` service, which serves `web/dist/` with Caddy (`web/Caddyfile`). To turn it off, give it `profiles: [disabled]` in an override.
 - Add the web app's origin to `XZD_ALLOWED_ORIGINS`.
 - Keep the web app and the API on the same site, as two subdomains of one domain. The login cookie is `SameSite=Lax`, so browsers don't send it to an API on a different domain.
 

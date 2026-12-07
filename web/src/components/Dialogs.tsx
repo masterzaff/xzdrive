@@ -1,8 +1,10 @@
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import type { Entry, Mount } from '../api/client'
-import { parentOf, useCreateMount, useDeleteMount, useMkdir, useMove } from '../lib/actions'
+import { parentOf, useCreateMount, useDeleteMount, useMkdir, useMove, useRenameMount } from '../lib/actions'
 import { DialogContext, type DialogRequest } from '../lib/dialogs'
+import { currentDir } from '../lib/format'
 import { googleRedirectUri, useConnectGoogle, useGoogleClient } from '../lib/google'
 import { Field } from '../lib/ui'
 import { ConfirmDialog, FormDialog } from './overlays'
@@ -22,6 +24,7 @@ export function DialogHost({ children }: { children: ReactNode }) {
       {req?.kind === 'addDrive' && <AddDriveDialog onClose={close} />}
       {req?.kind === 'webdav' && <WebDavDialog onClose={close} />}
       {req?.kind === 'detach' && <DetachDialog mount={req.mount} onClose={close} />}
+      {req?.kind === 'renameDrive' && <RenameDriveDialog mount={req.mount} onClose={close} />}
       {req?.kind === 'conflict' && <ConflictDialog {...req} onClose={close} />}
       {req?.kind === 'moveTo' && <MoveToDialog paths={req.paths} copy={req.copy} onClose={close} />}
       {req?.kind === 'convertMany' && <ConvertManyDialog items={req.items} onClose={close} />}
@@ -85,6 +88,46 @@ function RenameDialog({ entry, onClose }: { entry: Entry; onClose: () => void })
           e.target.setSelectionRange(0, dot > 0 ? dot : e.target.value.length)
         }}
       />
+    </FormDialog>
+  )
+}
+
+function RenameDriveDialog({ mount, onClose }: { mount: Mount; onClose: () => void }) {
+  const [name, setName] = useState(mount.name)
+  const rename = useRenameMount()
+  const navigate = useNavigate()
+  const dir = currentDir(useLocation().pathname)
+  const to = name.trim()
+  const problem = !/^[A-Za-z0-9._-]{1,64}$/.test(to)
+    ? "Use letters, digits, '.', '_' or '-' (up to 64)."
+    : to === mount.name
+      ? 'Same name.'
+      : null
+  return (
+    <FormDialog
+      open
+      onOpenChange={onClose}
+      title={`Rename “${mount.name}”`}
+      description={`Paths on this drive start with /${to || mount.name}. Favorites, folder settings, trash and backups follow; old links and WebDAV paths stop working. Files on the provider aren't touched.`}
+      submitLabel="Rename"
+      busy={rename.isPending}
+      disabled={!!problem}
+      onSubmit={() =>
+        rename.mutate(
+          { name: mount.name, to },
+          {
+            onSuccess: () => {
+              onClose()
+              // Stay in the same folder, under the new name.
+              const [, first, ...rest] = dir.split('/')
+              if (first === mount.name) void navigate({ to: '/files/$', params: { _splat: [to, ...rest].join('/') } })
+            },
+          },
+        )
+      }
+    >
+      <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+      {problem && name !== mount.name && <p className="text-xs text-danger">{problem}</p>}
     </FormDialog>
   )
 }

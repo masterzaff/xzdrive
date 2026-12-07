@@ -30,6 +30,7 @@ export type DialogRequest =
   | { kind: 'addDrive' }
   | { kind: 'webdav' }
   | { kind: 'detach'; mount: Mount }
+  | { kind: 'renameDrive'; mount: Mount }
   | {
       // One question for every name clash in a batch ("apply to all").
       kind: 'conflict'

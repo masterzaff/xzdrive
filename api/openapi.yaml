@@ -235,6 +235,11 @@ paths:
       - { name: name, in: path, required: true, schema: { type: string } }
     patch:
       operationId: updateMount
+      description: |
+        Renaming changes the first part of every path on the drive. Favorites,
+        recent files, folder policies, trash and the search index follow;
+        backup destinations on it are updated. Refused (409) while uploads to
+        the drive or jobs on its paths are still running.
       requestBody:
         required: true
         content:
@@ -242,6 +247,7 @@ paths:
             schema:
               type: object
               properties:
+                name: { type: string, description: "New name: letters, digits, '.', '_' and '-', at most 64." }
                 encryptDefault: { type: boolean }
       responses:
         "200":
@@ -249,7 +255,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Mount" }
+        "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
     delete:
       operationId: deleteMount
       summary: Detach a mount. Stored files are not touched.

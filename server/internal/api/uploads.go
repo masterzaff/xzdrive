@@ -176,6 +176,25 @@ func (m *uploads) persist(u *upload) error {
 	return os.Rename(tmp, m.metaPath(u.meta.ID))
 }
 
+// activeUnder reports whether an unfinished upload targets dir or a path in it.
+func (m *uploads) activeUnder(dir string) bool {
+	m.mu.Lock()
+	list := make([]*upload, 0, len(m.m))
+	for _, u := range m.m {
+		list = append(list, u)
+	}
+	m.mu.Unlock()
+	for _, u := range list {
+		u.mu.Lock()
+		p, st := u.meta.Path, u.meta.State
+		u.mu.Unlock()
+		if st != stateDone && (p == dir || strings.HasPrefix(p, dir+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *uploads) get(id string) (*upload, error) {
 	if !uploadIDRE.MatchString(id) {
 		return nil, fmt.Errorf("%w: upload %q", vfs.ErrNotFound, id)

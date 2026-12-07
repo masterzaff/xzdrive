@@ -360,7 +360,7 @@ func errStatus(err error) (int, string) {
 		return http.StatusNotFound, "not_found"
 	case errors.Is(err, backend.ErrChanged):
 		return http.StatusConflict, "changed"
-	case errors.Is(err, backend.ErrExists), errors.Is(err, vfs.ErrMountExists), errors.Is(err, errBusy),
+	case errors.Is(err, backend.ErrExists), errors.Is(err, vfs.ErrMountExists), errors.Is(err, errBusy), errors.Is(err, vfs.ErrMountBusy),
 		errors.Is(err, jobs.ErrRunning):
 		return http.StatusConflict, "conflict"
 	case errors.Is(err, keys.ErrNotSetUp), errors.Is(err, errNotSetUp):

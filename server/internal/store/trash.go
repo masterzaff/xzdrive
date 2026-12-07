@@ -49,7 +49,7 @@ func (s *Store) ListTrash(ctx context.Context, before time.Time) ([]TrashItem, e
 	if !before.IsZero() {
 		q, args = q+` WHERE deleted_at < ?`, append(args, before.UnixMilli())
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY deleted_at DESC`, args...)
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY deleted_at DESC, rowid DESC`, args...) // same millisecond: newest insert first
 	if err != nil {
 		return nil, err
 	}

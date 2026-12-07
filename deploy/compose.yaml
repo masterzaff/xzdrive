@@ -1,0 +1,32 @@
+# xzdrive server. Settings go in .env next to this file (copy .env.example).
+# The web app is static: the `web` service serves web/dist, or host it anywhere.
+services:
+  xzdrive:
+    image: xzdrive:${XZD_VERSION:-latest}
+    build:
+      context: ../server
+      args:
+        VERSION: ${XZD_VERSION:-dev}
+    restart: unless-stopped
+    env_file: .env
+    # Reached through a reverse proxy or tunnel on the same host, not directly.
+    ports:
+      - "127.0.0.1:${XZD_PORT:-8080}:8080"
+    volumes:
+      # Database, key files, caches, thumbnails, upload staging, local backups.
+      # Staging must have room for the largest file you upload.
+      - xzdrive-data:/data
+    stop_grace_period: 30s
+
+  # The web app: static files from web/dist (build it first, see README.md).
+  web:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${XZD_WEB_PORT:-8081}:80"
+    volumes:
+      - ./web/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../web/dist:/srv:ro
+
+volumes:
+  xzdrive-data:

@@ -45,6 +45,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,9 +84,12 @@ fun SearchScreen(nav: NavHostController) {
     var q by rememberSaveable { mutableStateOf("") }
     var result by remember { mutableStateOf<SearchResult?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var again by remember { mutableIntStateOf(0) }
+    val sel = remember { Selection() }
+    val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(q) {
+    LaunchedEffect(q, again) {
         if (q.isBlank()) {
             result = null
             return@LaunchedEffect
@@ -95,8 +99,10 @@ fun SearchScreen(nav: NavHostController) {
             .onSuccess { result = it; error = null }
             .onFailure { error = it.friendly() }
     }
+    val hits = result?.results.orEmpty().map { h -> Entry(path = h.path, name = h.name, isDir = h.isDir, size = -1, modTime = "") }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (sel.active) SelectionBar(sel, hits, onChanged = { scope.launch { delay(500); again++ } })
+        else Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
             TextField(
                 value = q,
@@ -119,9 +125,9 @@ fun SearchScreen(nav: NavHostController) {
             r == null -> {}
             r.results.isEmpty() -> ErrorBox(if (r.indexing) "Nothing yet. Some drives are still being indexed." else "No matches.")
             else -> LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(r.results, key = { i, h -> "${h.path}#$i" }) { _, h ->
-                    val e = Entry(path = h.path, name = h.name, isDir = h.isDir, size = -1, modTime = "")
-                    EntryRow(e, meta = crumb(parentOf(h.path)), onClick = { nav.open(e) })
+                itemsIndexed(r.results, key = { i, h -> "${h.path}#$i" }) { i, h ->
+                    val e = hits[i]
+                    SelectableRow(e, sel, meta = crumb(parentOf(h.path))) { nav.open(e) }
                 }
                 if (r.truncated) item {
                     Text("Showing the first ${r.results.size}. Type more to narrow it down.",

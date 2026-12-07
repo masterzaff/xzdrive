@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
@@ -139,6 +140,11 @@ fun Thumb(e: Entry, size: Int = 40) {
     }
 }
 
+/**
+ * One file or folder. [selected] is null outside selection mode; in it the
+ * row shows a check instead of the ⋮ button. Long-press selects when
+ * [onLongClick] is given, else it opens [onMore].
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EntryRow(
@@ -146,16 +152,25 @@ fun EntryRow(
     meta: String = entryMeta(e),
     onClick: () -> Unit,
     onMore: (() -> Unit)? = null,
+    selected: Boolean? = null,
+    onLongClick: (() -> Unit)? = onMore,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onMore)
+            .then(if (selected == true) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .heightIn(min = 60.dp)
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Thumb(e)
+        if (selected == true) {
+            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
+            }
+        } else {
+            Thumb(e)
+        }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -167,7 +182,7 @@ fun EntryRow(
             }
             Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (onMore != null) {
+        if (onMore != null && selected == null) {
             IconButton(onClick = onMore) { Icon(Icons.Outlined.MoreVert, "More") }
         } else {
             Spacer(Modifier.width(12.dp))

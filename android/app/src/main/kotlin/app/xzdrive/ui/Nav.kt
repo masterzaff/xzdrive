@@ -55,6 +55,9 @@ class AppState(val api: Api) {
     var status by mutableStateOf<Status?>(null)
     var askUnlock by mutableStateOf(false)
 
+    /** For work that must outlive the screen or bar that started it (bulk actions, Undo). */
+    val bg = kotlinx.coroutines.MainScope()
+
     suspend fun refreshStatus() {
         runCatching { api.status() }.onSuccess { status = it }
     }
@@ -74,6 +77,7 @@ object Routes {
     const val SEARCH = "search"
     const val FAVORITES = "favorites"
     const val RECENT = "recent"
+    const val TRASH = "trash"
     const val ACTIVITY = "activity"
     const val SETTINGS = "settings"
 
@@ -179,6 +183,7 @@ private fun Main(api: Api) {
                 composable(Routes.SEARCH) { SearchScreen(nav) }
                 composable(Routes.FAVORITES) { FavoritesScreen(nav) }
                 composable(Routes.RECENT) { RecentScreen(nav) }
+                composable(Routes.TRASH) { TrashScreen(nav) }
                 composable(Routes.ACTIVITY) { ActivityScreen() }
                 composable(Routes.SETTINGS) { SettingsScreen() }
             }

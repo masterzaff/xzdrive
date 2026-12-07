@@ -1,6 +1,7 @@
 package app.xzdrive.data
 
 import android.content.Context
+import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -147,7 +148,11 @@ class Api(private val context: Context) {
         put("to", to)
     })
 
-    suspend fun trash(path: String) = send("POST", "/v1/fs/delete", buildJsonObject { put("path", path) })
+    suspend fun trash(path: String): TrashItem = post("/v1/fs/delete", buildJsonObject { put("path", path) })
+    suspend fun trashList(): List<TrashItem> = get("/v1/trash")
+    suspend fun restore(id: String) = send("POST", "/v1/trash/${Uri.encode(id)}/restore")
+    suspend fun purge(id: String) = send("DELETE", "/v1/trash/${Uri.encode(id)}")
+    suspend fun emptyTrash() = send("DELETE", "/v1/trash")
 
     /** Copies or moves items (also between drives) as a background job. */
     suspend fun transfer(move: Boolean, items: List<Transfer>) = send("POST", "/v1/jobs/transfer", buildJsonObject {

@@ -15,3 +15,8 @@
 # Agent scratch work
 .agents/scratchpad/
 .agents/private/
+
+# Deploy: host-local files next to deploy/compose.yaml
+/deploy/data/
+/deploy/compose.override.yaml
+/.pnpm-store/

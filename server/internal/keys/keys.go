@@ -17,8 +17,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"xzdrive/internal/store"
 	"xzdrive/internal/xzcrypt"
@@ -32,13 +34,21 @@ var (
 )
 
 const (
-	metaPassphrase = "kek.sealed.passphrase"
-	metaKeyFile    = "kek.sealed.keyfile"
+	metaPassphrase = MetaPassphrase
+	metaKeyFile    = MetaKeyFile
 
 	serverKeyFile = "server.key"
 	kekKeyFile    = "kek.key"
 
 	recoveryPrefix = "xzdrive-recovery-v1:"
+)
+
+// Meta keys holding the sealed master key: by the passphrase, and by the
+// auto-unlock key file.
+const (
+	MetaPassphrase = "kek.sealed.passphrase"
+	MetaKeyFile    = "kek.sealed.keyfile"
+	ServerKeyFile  = serverKeyFile
 )
 
 type State string
@@ -50,13 +60,13 @@ const (
 )
 
 type Manager struct {
-	st        *store.Store
-	keyDir    string
-	argon     xzcrypt.Argon2Params
-	serverKey []byte
+	st     *store.Store
+	keyDir string
+	argon  xzcrypt.Argon2Params
 
-	mu  sync.RWMutex
-	kek *xzcrypt.KEK // nil while locked
+	mu        sync.RWMutex
+	kek       *xzcrypt.KEK // nil while locked
+	serverKey []byte
 }
 
 // New loads or creates the server secret in keyDir and auto-unlocks if a
@@ -258,10 +268,55 @@ func (m *Manager) SetAutoUnlock(ctx context.Context, on bool) error {
 	return nil
 }
 
+// OpenKit opens a recovery kit with its passphrase. It returns the master
+// key and the sealed form kept in the database.
+func OpenKit(kit string, passphrase []byte) (*xzcrypt.KEK, []byte, error) {
+	blob, err := decodeKit(kit)
+	if err != nil {
+		return nil, nil, err
+	}
+	kek, err := xzcrypt.OpenKEKWithPassphrase(blob, passphrase)
+	if err != nil {
+		return nil, nil, err
+	}
+	return kek, blob, nil
+}
+
+// KeyDir is the folder holding server.key and, with auto-unlock, kek.key.
+func (m *Manager) KeyDir() string { return m.keyDir }
+
+// ServerKey returns a copy of the server secret, for backups.
+func (m *Manager) ServerKey() []byte {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.serverKey)
+}
+
+// ReplaceServerKey installs a server secret from a backup, on disk and in
+// memory.
+func (m *Manager) ReplaceServerKey(k []byte) error {
+	if len(k) != xzcrypt.KeySize {
+		return errors.New("keys: server secret has the wrong length")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := writeFileAtomic(filepath.Join(m.keyDir, serverKeyFile), k); err != nil {
+		return err
+	}
+	m.serverKey = slices.Clone(k)
+	return nil
+}
+
+// decodeKit reads a kit, also from the whole saved kit file (the kit is
+// the word starting with the prefix).
 func decodeKit(kit string) ([]byte, error) {
-	kit = strings.TrimSpace(kit)
-	if !strings.HasPrefix(kit, recoveryPrefix) {
+	i := strings.Index(kit, recoveryPrefix)
+	if i < 0 {
 		return nil, ErrBadRecoveryKit
+	}
+	kit = kit[i:]
+	if j := strings.IndexFunc(kit, unicode.IsSpace); j >= 0 {
+		kit = kit[:j]
 	}
 	b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(kit, recoveryPrefix))
 	if err != nil {
@@ -341,18 +396,18 @@ func (m *Manager) KEK() (*xzcrypt.KEK, error) {
 
 // SealSecret seals a value (e.g. backend credentials) with the server secret.
 func (m *Manager) SealSecret(plain []byte, context string) ([]byte, error) {
-	return xzcrypt.SealBlob(m.serverKey, plain, []byte(context))
+	return xzcrypt.SealBlob(m.ServerKey(), plain, []byte(context))
 }
 
 // MACKey derives a purpose-specific 32-byte key from the server secret
 // (e.g. for signing download links).
 func (m *Manager) MACKey(purpose string) []byte {
-	h := hmac.New(sha256.New, m.serverKey)
+	h := hmac.New(sha256.New, m.ServerKey())
 	h.Write([]byte("xzdrive mac key: " + purpose))
 	return h.Sum(nil)
 }
 
 // OpenSecret reverses SealSecret.
 func (m *Manager) OpenSecret(blob []byte, context string) ([]byte, error) {
-	return xzcrypt.OpenBlob(m.serverKey, blob, []byte(context))
+	return xzcrypt.OpenBlob(m.ServerKey(), blob, []byte(context))
 }

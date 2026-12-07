@@ -18,8 +18,8 @@ import (
 const stateVersion = 1
 
 type savedState struct {
-	Version int                  `json:"version"`
-	Key     string               `json:"key"`
+	Version int                 `json:"version"`
+	Key     string              `json:"key"`
 	Dirs    map[string]savedDir `json:"dirs"`
 }
 

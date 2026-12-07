@@ -22,7 +22,10 @@ const (
 	maxIndexPaths = 500_000
 )
 
-func indexMetaKey(mountID int64) string { return "index." + strconv.FormatInt(mountID, 10) }
+// IndexMetaPrefix starts the meta keys recording when each mount was indexed.
+const IndexMetaPrefix = "index."
+
+func indexMetaKey(mountID int64) string { return IndexMetaPrefix + strconv.FormatInt(mountID, 10) }
 
 type indexState struct {
 	mu      sync.Mutex
@@ -137,6 +140,20 @@ func (v *VFS) RunIndexer(ctx context.Context, every time.Duration, onErr func(mo
 			}
 		}
 	}
+}
+
+// LoadRestored loads the mounts of a database just restored from a backup
+// and indexes them for search.
+func (v *VFS) LoadRestored(ctx context.Context) error {
+	if err := v.LoadMounts(ctx); err != nil {
+		return err
+	}
+	for _, m := range v.Mounts() {
+		if m.Err == nil {
+			v.kickIndex(m.ID)
+		}
+	}
+	return nil
 }
 
 func (v *VFS) kickIndex(id int64) {

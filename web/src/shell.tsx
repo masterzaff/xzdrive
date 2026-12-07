@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
-import { HardDriveDownload, Lock, LockOpen, LogOut, Menu, Search } from 'lucide-react'
+import { HardDriveDownload, Lock, LockOpen, LogOut, Menu, Search, Settings } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useState } from 'react'
 import { Toaster } from 'sonner'
@@ -142,6 +142,12 @@ function TopBar({ locked, onMenu }: { locked: boolean; onMenu: () => void }) {
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content className={menuContentCls} align="end" sideOffset={6}>
+            <DropdownMenu.Item className={menuItemCls} asChild>
+              <Link to="/settings">
+                <Settings className="size-4 text-muted" aria-hidden />
+                Settings
+              </Link>
+            </DropdownMenu.Item>
             <DropdownMenu.Item className={menuItemCls} onSelect={() => openDialog({ kind: 'webdav' })}>
               <HardDriveDownload className="size-4 text-muted" aria-hidden />
               WebDAV access

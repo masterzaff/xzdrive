@@ -340,7 +340,10 @@ func TestCachedStaleAndSaved(t *testing.T) {
 	if !stale || slices.Contains(names(es), "later.txt") {
 		t.Fatalf("expired: %v, stale=%v", names(es), stale)
 	}
+	// Keep asking, as the web app does: a refresh still finishing from the
+	// previous step can delay this one's start.
 	for deadline = time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		c.ListStale(ctx, "docs")
 		c.mu.Lock()
 		got := names(c.dirs["docs"].entries)
 		c.mu.Unlock()

@@ -165,6 +165,13 @@ type sealedConfig struct {
 func configAAD(id int64) string { return fmt.Sprintf("mount-config:%d", id) }
 
 // CheckMountName reports whether name is valid and not taken.
+// OnMount reports whether p is a path inside a connected mount (the
+// mount root counts).
+func (v *VFS) OnMount(p string) bool {
+	m, _, err := v.resolve(p)
+	return err == nil && m != nil
+}
+
 func (v *VFS) CheckMountName(name string) error {
 	if !mountNameRE.MatchString(name) {
 		return ErrBadMountName

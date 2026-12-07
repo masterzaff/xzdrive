@@ -8,12 +8,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
 	"io"
 	"maps"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -29,6 +31,8 @@ import (
 	"golang.org/x/oauth2"
 	"gopkg.in/yaml.v3"
 
+	"xzdrive/internal/backup"
+	"xzdrive/internal/jobs"
 	"xzdrive/internal/keys"
 	"xzdrive/internal/store"
 	"xzdrive/internal/vfs"
@@ -408,7 +412,14 @@ func TestFilesUploadDownloadConvert(t *testing.T) {
 	if resp.StatusCode != 416 {
 		t.Fatalf("bad range: %d", resp.StatusCode)
 	}
-	tampered := link.URL[:len(link.URL)-2] + "AA"
+	// Change a signature character that carries whole bits (the last one
+	// partly doesn't), to one that differs.
+	i := len(link.URL) - 10
+	c := byte('A')
+	if link.URL[i] == 'A' {
+		c = 'B'
+	}
+	tampered := link.URL[:i] + string(c) + link.URL[i+1:]
 	if resp, _ = e.get(tampered); resp.StatusCode != 403 {
 		t.Fatalf("tampered link: %d", resp.StatusCode)
 	}
@@ -1261,4 +1272,244 @@ func TestZipDownload(t *testing.T) {
 	}
 	e.expect(e.do("POST", "/v1/fs/zip", map[string]any{"paths": []string{"/disk"}}, nil), 400)
 	e.expect(e.do("POST", "/v1/fs/zip", map[string]any{"paths": []string{"/disk/nope"}}, nil), 404)
+}
+
+func TestBackups(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", true) // drive encryption must not wrap backups
+	var enc struct {
+		State      string `json:"state"`
+		AutoUnlock bool   `json:"autoUnlock"`
+		KeyDir     string `json:"keyDir"`
+	}
+	e.expect(e.do("GET", "/v1/encryption", nil, &enc), 200)
+	if enc.State != "unlocked" || !enc.AutoUnlock || enc.KeyDir != filepath.Join(e.dir, "keys") {
+		t.Fatalf("encryption = %+v", enc)
+	}
+	e.upload("/disk/a.txt", []byte("hello"), nil)
+
+	type settings struct {
+		Backup backup.Settings `json:"backup"`
+		Jobs   JobSettings     `json:"jobs"`
+	}
+	var got settings
+	e.expect(e.do("GET", "/v1/settings", nil, &got), 200)
+	if !got.Backup.Enabled || !got.Backup.Server || got.Backup.Keep != 14 || got.Jobs.MaxAttempts != jobs.DefaultMaxAttempts {
+		t.Fatalf("default settings = %+v", got)
+	}
+	want := settings{
+		Backup: backup.Settings{Enabled: true, EveryHours: 12, Keep: 1, Server: true, Drives: []string{"/disk/backups/"}},
+		Jobs:   JobSettings{MaxAttempts: 3},
+	}
+	e.expect(e.do("PUT", "/v1/settings", want, &got), 200)
+	if !slices.Equal(got.Backup.Drives, []string{"/disk/backups"}) || got.Jobs.MaxAttempts != 3 || e.srv.jobs.MaxAttempts != 3 {
+		t.Fatalf("saved settings = %+v", got)
+	}
+	bad := want
+	bad.Backup.Keep = 0
+	e.expect(e.do("PUT", "/v1/settings", bad, nil), 400)
+	bad = want
+	bad.Backup.Drives = []string{"/nowhere/x"}
+	e.expect(e.do("PUT", "/v1/settings", bad, nil), 400)
+
+	names := func(dir string) []string {
+		t.Helper()
+		es, _ := os.ReadDir(dir)
+		var out []string
+		for _, e := range es {
+			if strings.HasSuffix(e.Name(), ".backup.xzd") {
+				out = append(out, e.Name())
+			}
+		}
+		return out
+	}
+	run := func() {
+		t.Helper()
+		var j jobs.View
+		e.expect(e.do("POST", "/v1/backups/run", map[string]any{}, &j), 201)
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			v, err := e.srv.jobs.Get(e.ctx, j.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.State == store.JobDone {
+				return
+			}
+			if v.State == store.JobFailed || time.Now().After(deadline) {
+				t.Fatalf("backup job: %+v", v)
+			}
+		}
+	}
+	run()
+	first := filepath.Join(t.TempDir(), "first.backup.xzd")
+	if err := os.Link(filepath.Join(e.dir, "backups", names(filepath.Join(e.dir, "backups"))[0]), first); err != nil {
+		t.Fatal(err)
+	}
+	// A newer passphrase: older backups still open with the new kit.
+	var changed struct{ RecoveryKit string }
+	e.expect(e.do("PUT", "/v1/encryption/passphrase", map[string]any{"oldPassphrase": testPass, "newPassphrase": "a newer passphrase"}, &changed), 200)
+	time.Sleep(1100 * time.Millisecond) // backup names have one-second resolution
+	run()
+
+	// keep=1: one backup in each place, named as a backup, not encrypted
+	// again by the drive.
+	serverDir := filepath.Join(e.dir, "backups")
+	srvFiles, driveFiles := names(serverDir), names(filepath.Join(e.dataDir, "backups"))
+	if len(srvFiles) != 1 || !slices.Equal(srvFiles, driveFiles) {
+		t.Fatalf("server %v, drive %v", srvFiles, driveFiles)
+	}
+	raw, err := os.ReadFile(filepath.Join(e.dataDir, "backups", driveFiles[0]))
+	if err != nil || !bytes.HasPrefix(raw, []byte("XZDBAK")) {
+		t.Fatalf("drive copy starts %q, %v", raw[:min(8, len(raw))], err)
+	}
+
+	var status struct {
+		Targets map[string]backup.TargetStatus `json:"targets"`
+		NextAt  *time.Time                     `json:"nextAt"`
+	}
+	e.expect(e.do("GET", "/v1/backups", nil, &status), 200)
+	if ts := status.Targets["server"]; ts.File != srvFiles[0] || ts.Error != "" || status.NextAt == nil {
+		t.Fatalf("status = %+v", status)
+	}
+
+	var v backup.Verified
+	for _, tg := range []string{"server", "/disk/backups"} {
+		e.expect(e.do("POST", "/v1/backups/verify", map[string]any{"target": tg}, &v), 200)
+		if !v.OK || !v.SameServerKey || v.File != srvFiles[0] {
+			t.Fatalf("verify %s = %+v", tg, v)
+		}
+	}
+	// A damaged backup is reported, not served as an error.
+	raw[len(raw)-5] ^= 0xff
+	if err := os.WriteFile(filepath.Join(serverDir, srvFiles[0]), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v = backup.Verified{}
+	e.expect(e.do("POST", "/v1/backups/verify", map[string]any{"target": "server"}, &v), 200)
+	if v.OK || v.Error == "" {
+		t.Fatalf("verify damaged = %+v", v)
+	}
+	e.expect(e.do("POST", "/v1/backups/verify", map[string]any{"target": "/elsewhere"}, nil), 404)
+
+	// Restore into a fresh data folder.
+	file := filepath.Join(e.dataDir, "backups", driveFiles[0])
+	to := t.TempDir()
+	o := backup.RestoreOptions{DataDir: to, KeyDir: filepath.Join(to, "keys"), DBPath: filepath.Join(to, "db.sqlite"), Passphrase: []byte("wrong")}
+	if _, err := backup.Restore(e.ctx, file, o); err == nil {
+		t.Fatal("restored with a wrong passphrase")
+	}
+	o.Passphrase = []byte("a newer passphrase")
+	m, err := backup.Restore(e.ctx, file, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.AppVersion != "test" || m.CreatedAt.IsZero() {
+		t.Fatalf("manifest = %+v", m)
+	}
+	if _, err := backup.Restore(e.ctx, file, o); !errors.Is(err, backup.ErrExists) {
+		t.Fatalf("restore over a database: %v", err)
+	}
+	wantKey, _ := os.ReadFile(filepath.Join(e.dir, "keys", "server.key"))
+	gotKey, err := os.ReadFile(filepath.Join(to, "keys", "server.key"))
+	if err != nil || !bytes.Equal(gotKey, wantKey) {
+		t.Fatalf("restored server.key differs: %v", err)
+	}
+	st, err := store.Open(o.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, _ := st.ListMounts(e.ctx)
+	hits, _ := st.SearchNames(e.ctx, "a.txt", 10)
+	js, _ := st.ListJobs(e.ctx, 50)
+	_, loginErr := st.GetMeta(e.ctx, "login.hash")
+	st.Close()
+	if len(ms) != 1 || ms[0].Name != "disk" || len(hits) != 0 || len(js) != 0 || loginErr != nil {
+		t.Fatalf("restored db: mounts %v, index %v, jobs %d, login %v", ms, hits, len(js), loginErr)
+	}
+
+	// The restored state opens with the passphrase and serves the drive.
+	e2 := startEnv(t, to)
+	e2.expect(e2.do("POST", "/v1/session", map[string]any{"password": testPassword}, nil), 204)
+	e2.expect(e2.do("POST", "/v1/encryption/unlock", map[string]any{"passphrase": "a newer passphrase"}, nil), 204)
+	var l struct{ Entries []vfs.Entry }
+	e2.expect(e2.do("GET", "/v1/fs/list?path=/disk", nil, &l), 200)
+	if !slices.ContainsFunc(l.Entries, func(x vfs.Entry) bool { return x.Name == "a.txt" }) {
+		t.Fatalf("restored listing = %+v", l.Entries)
+	}
+
+	// The first backup, made before the passphrase changed, opens with the
+	// old passphrase, or with the newer kit and passphrase (which then
+	// becomes the restored one).
+	o = backup.RestoreOptions{DataDir: t.TempDir(), Passphrase: []byte("a newer passphrase")}
+	o.KeyDir = filepath.Join(o.DataDir, "keys")
+	if _, err := backup.Restore(e.ctx, first, o); err == nil {
+		t.Fatal("old backup opened with the newer passphrase alone")
+	}
+	o.Kit = changed.RecoveryKit
+	if _, err := backup.Restore(e.ctx, first, o); err != nil {
+		t.Fatal(err)
+	}
+	st, err = store.Open(filepath.Join(o.DataDir, "xzdrive.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, _ := st.GetMeta(e.ctx, keys.MetaPassphrase)
+	st.Close()
+	if _, wantSealed, _ := keys.OpenKit(changed.RecoveryKit, o.Passphrase); !bytes.Equal(sealed, wantSealed) {
+		t.Fatal("restored database keeps the old passphrase")
+	}
+	o.Kit, o.Passphrase, o.Force = "", []byte(testPass), true
+	if _, err := backup.Restore(e.ctx, first, o); err != nil {
+		t.Fatalf("old passphrase, forced: %v", err)
+	}
+	if m, _ := filepath.Glob(filepath.Join(o.DataDir, "xzdrive.sqlite.before-restore-*")); len(m) != 1 {
+		t.Fatalf("kept aside: %v", m)
+	}
+	// A fresh server can be set up from the backup in the web app.
+	e3 := newEnv(t)
+	restoreReq := func(token, pass, kit string) *http.Response {
+		t.Helper()
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		mw.WriteField("setupToken", token)
+		mw.WriteField("passphrase", pass)
+		if kit != "" {
+			mw.WriteField("recoveryKit", kit)
+		}
+		fw, _ := mw.CreateFormFile("file", "x.backup.xzd")
+		data, _ := os.ReadFile(file)
+		fw.Write(data)
+		mw.Close()
+		req, _ := http.NewRequest("POST", e3.ts.URL+"/v1/setup/restore", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		resp, err := e3.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		return resp
+	}
+	e3.expect(restoreReq("wrong token", "a newer passphrase", ""), 403)
+	e3.expect(restoreReq(testToken, "wrong passphrase", ""), 401)
+	// The whole saved kit file works too, not only the kit line.
+	e3.expect(restoreReq(testToken, "a newer passphrase", "xzdrive recovery kit\n\n"+changed.RecoveryKit+"\n"), 200)
+	var stat struct{ Encryption string }
+	e3.expect(e3.do("GET", "/v1/status", nil, &stat), 200)
+	if stat.Encryption != "unlocked" {
+		t.Fatalf("after restore: %+v", stat)
+	}
+	l.Entries = nil
+	e3.expect(e3.do("GET", "/v1/fs/list?path=/disk", nil, &l), 200)
+	if !slices.ContainsFunc(l.Entries, func(x vfs.Entry) bool { return x.Name == "a.txt" }) {
+		t.Fatalf("listing after web restore = %+v", l.Entries)
+	}
+	if k, _ := os.ReadFile(filepath.Join(e3.dir, "keys", "server.key")); !bytes.Equal(k, wantKey) {
+		t.Fatal("server.key not restored")
+	}
+	e3.expect(restoreReq(testToken, "a newer passphrase", ""), 409)
+	e3.expect(e3.do("DELETE", "/v1/session", nil, nil), 204)
+	e3.expect(e3.do("POST", "/v1/session", map[string]string{"password": testPassword}, nil), 204)
 }

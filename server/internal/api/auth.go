@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -271,6 +272,25 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode,
 	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// getEncryption describes the encryption setup for the Settings page.
+func (s *Server) getEncryption(w http.ResponseWriter, r *http.Request) {
+	state, err := s.keys.State(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	auto, err := s.keys.AutoUnlock(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	dir := s.keys.KeyDir()
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"state": state, "autoUnlock": auto, "keyDir": dir})
 }
 
 func (s *Server) unlock(w http.ResponseWriter, r *http.Request) {

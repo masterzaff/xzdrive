@@ -46,7 +46,7 @@ function notice(jobs: Job[]) {
     else if (j.state === 'failed') toast.error(`${title} failed`, { description: j.reason })
   }
   if (changed) {
-    for (const k of ['list', 'search', 'favorites', 'recent', 'policy']) void queryClient.invalidateQueries({ queryKey: [k] })
+    for (const k of ['list', 'search', 'favorites', 'recent', 'policy', 'backups']) void queryClient.invalidateQueries({ queryKey: [k] })
   }
 }
 
@@ -82,6 +82,9 @@ export function transferOf(j: Job): TransferParams {
 /** "Copying “a.txt”" / "Moved 3 items", for a job in its current state. */
 export function describeJob(j: Job): { title: string; dest: string } {
   const ongoing = j.state === 'running' || j.state === 'queued'
+  if (j.kind === 'backup') {
+    return { title: j.state === 'done' ? 'Backed up xzdrive' : ongoing ? 'Backing up xzdrive' : 'Back up xzdrive', dest: '' }
+  }
   if (j.kind === 'convert') {
     const c = convertOf(j)
     const what = c.paths.length === 1 ? `“${baseName(c.paths[0])}”` : plural(c.paths.length, 'item')
@@ -129,6 +132,18 @@ export async function startConvert(params: ConvertParams) {
     const job = unwrap(await api.POST('/v1/jobs/convert', { body: params }))
     watched.add(job.id)
     queryClient.setQueryData<Job[]>(['jobs'], (js) => [job, ...(js ?? [])])
+    showPanel?.()
+    return job
+  } catch (err) {
+    toast.error(errorMessage(err))
+  }
+}
+
+export async function startBackup() {
+  try {
+    const job = unwrap(await api.POST('/v1/backups/run'))
+    watched.add(job.id)
+    queryClient.setQueryData<Job[]>(['jobs'], (js) => [job, ...(js ?? []).filter((x) => x.id !== job.id)])
     showPanel?.()
     return job
   } catch (err) {

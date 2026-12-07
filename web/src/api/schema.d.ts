@@ -45,6 +45,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/setup/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set up a fresh server from a backup file: drives, settings and the login password come back as they were, encryption is unlocked, and a session starts. The passphrase is the one from when the backup was made, or, with recoveryKit (the kit text or the whole saved kit file), the passphrase belonging to that newer kit. Only while not set up; needs the setup token. */
+        post: operations["restoreSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/session": {
         parameters: {
             query?: never;
@@ -56,6 +73,23 @@ export interface paths {
         put?: never;
         post: operations["login"];
         delete: operations["logout"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/encryption": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Encryption state, whether a key file unlocks it at startup, and the server folder holding the key files (set with XZD_KEY_DIR). */
+        get: operations["getEncryption"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -506,6 +540,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Settings page values (backups, job retries). */
+        get: operations["getSettings"];
+        /** Save all settings. Drive folders must be on connected drives. */
+        put: operations["putSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Latest backup outcome per destination ("server" or a drive folder), the server's backup folder, and when the next scheduled one is due. */
+        get: operations["getBackupStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/backups/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Back up now: the database (minus the search index, caches, sessions and jobs) and the server secret, encrypted with the master key, to every destination, then prune to the newest `keep`. Returns the backup job already queued or running, if any. Needs encryption unlocked: while locked, the job waits. */
+        post: operations["runBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/backups/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read the newest backup at a destination back, decrypt it and check the database inside. A damaged or unreadable backup is reported with ok=false. */
+        post: operations["verifyBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/trash": {
         parameters: {
             query?: never;
@@ -794,10 +897,35 @@ export interface components {
             to: string;
             replace?: boolean;
         };
+        Settings: {
+            backup: {
+                enabled: boolean;
+                everyHours: number;
+                keep: number;
+                /** @description Write backups to the server's backup folder. */
+                server: boolean;
+                /** @description Drive folders */
+                drives: string[];
+            };
+            jobs: {
+                /** @description Attempts for new and retried jobs. */
+                maxAttempts: number;
+            };
+        };
+        BackupTargetStatus: {
+            /** Format: date-time */
+            okAt?: string;
+            file?: string;
+            /** Format: int64 */
+            size?: number;
+            error?: string;
+            /** Format: date-time */
+            errorAt?: string;
+        };
         Job: {
             id: string;
             /** @enum {string} */
-            kind: "transfer" | "convert";
+            kind: "transfer" | "convert" | "backup";
             /** @enum {string} */
             state: "queued" | "running" | "done" | "failed" | "canceled";
             /** @description What the job was created with (transfer: move and items; convert: paths, encrypt, setPolicy). */
@@ -1030,6 +1158,49 @@ export interface operations {
             429: components["responses"]["Error"];
         };
     };
+    restoreSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    setupToken: string;
+                    passphrase: string;
+                    recoveryKit?: string;
+                    /**
+                     * @description Default true.
+                     * @enum {string}
+                     */
+                    autoUnlock?: "true" | "false";
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Restored; the session cookie is set. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: date-time */
+                        createdAt: string;
+                        mounts: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
     login: {
         parameters: {
             query?: never;
@@ -1073,6 +1244,31 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getEncryption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        state: "uninitialized" | "locked" | "unlocked";
+                        autoUnlock: boolean;
+                        keyDir: string;
+                    };
+                };
             };
         };
     };
@@ -1908,6 +2104,139 @@ export interface operations {
             };
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+        };
+    };
+    putSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Settings"];
+            };
+        };
+        responses: {
+            /** @description Saved (drive paths tidied). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    getBackupStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        serverDir: string;
+                        /** Format: date-time */
+                        queuedAt?: string;
+                        /** Format: date-time */
+                        nextAt?: string | null;
+                        targets: {
+                            [key: string]: components["schemas"]["BackupTargetStatus"];
+                        };
+                    };
+                };
+            };
+        };
+    };
+    runBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued (or the one already queued). */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+        };
+    };
+    verifyBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description "server" or a drive folder from the settings */
+                    target: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Checked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                        error?: string;
+                        target: string;
+                        file?: string;
+                        /** Format: date-time */
+                        createdAt?: string;
+                        appVersion?: string;
+                        sameServerKey?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            423: components["responses"]["Error"];
         };
     };
     listTrash: {

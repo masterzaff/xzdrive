@@ -53,7 +53,8 @@ type Runner struct {
 	log   *slog.Logger
 	kinds map[string]Func
 
-	// Settable before Start.
+	// Settable before Start. MaxAttempts can change later with
+	// SetMaxAttempts.
 	Workers     int
 	MaxAttempts int
 	Backoff     func(failures int) time.Duration
@@ -86,6 +87,19 @@ func New(st *store.Store, log *slog.Logger) *Runner {
 		active:      map[string]*active{},
 		wake:        make(chan struct{}, 1),
 	}
+}
+
+// SetMaxAttempts changes how many attempts new and retried jobs get.
+func (r *Runner) SetMaxAttempts(n int) {
+	r.mu.Lock()
+	r.MaxAttempts = n
+	r.mu.Unlock()
+}
+
+func (r *Runner) maxAttempts() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.MaxAttempts
 }
 
 // Register adds a job kind. Call before Start.
@@ -253,7 +267,7 @@ func (r *Runner) Enqueue(ctx context.Context, kind string, params any) (View, er
 	}
 	now := time.Now()
 	j := store.Job{
-		ID: newID(), Kind: kind, Params: string(raw), State: store.JobQueued, MaxAttempts: r.MaxAttempts,
+		ID: newID(), Kind: kind, Params: string(raw), State: store.JobQueued, MaxAttempts: r.maxAttempts(),
 		NextRunAt: now, Progress: "{}", Checkpoint: "{}", CreatedAt: now, UpdatedAt: now,
 	}
 	if err := r.st.InsertJob(ctx, j); err != nil {
@@ -320,6 +334,7 @@ func (r *Runner) Retry(ctx context.Context, id string) (View, error) {
 	if j.State == store.JobFailed || j.State == store.JobCanceled {
 		now := time.Now()
 		j.State, j.Attempts, j.NextRunAt, j.FinishedAt, j.UpdatedAt = store.JobQueued, 0, now, time.Time{}, now
+		j.MaxAttempts = r.maxAttempts()
 		j.Error, j.Reason = "", ""
 		if err := r.st.UpdateJob(ctx, j); err != nil {
 			return View{}, err

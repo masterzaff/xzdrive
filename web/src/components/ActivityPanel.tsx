@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronUp, Copy, FolderInput, Lock, LockOpen, RotateCw, X } from 'lucide-react'
+import { ArchiveRestore, Check, ChevronDown, ChevronUp, Copy, FolderInput, Lock, LockOpen, RotateCw, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { baseName } from '../lib/actions'
 import { formatSize } from '../lib/format'
@@ -111,13 +111,15 @@ function JobRow({ j, actions, onDismiss }: { j: Job; actions: ReturnType<typeof 
   const { title, dest } = describeJob(j)
   const p = j.progress
   const icon =
-    j.kind === 'convert' ? convertOf(j).encrypt ? <Lock /> : <LockOpen /> : transferOf(j).move ? <FolderInput /> : <Copy />
+    j.kind === 'backup' ? <ArchiveRestore /> : j.kind === 'convert' ? convertOf(j).encrypt ? <Lock /> : <LockOpen /> : transferOf(j).move ? <FolderInput /> : <Copy />
+  // Backups count places written to, not files.
+  const unit = j.kind === 'backup' ? 'place' : 'file'
   const where = dest ? ` · ${dest}` : ''
   let status: string
   switch (j.state) {
     case 'running':
       status = p.items
-        ? `${p.itemsDone} of ${plural(p.items, 'file')} · ${formatSize(p.bytesDone)} of ${formatSize(p.bytes)}`
+        ? `${p.itemsDone} of ${plural(p.items, unit)} · ${formatSize(p.bytesDone)} of ${formatSize(p.bytes)}`
         : 'Starting…'
       break
     case 'queued':
@@ -126,10 +128,10 @@ function JobRow({ j, actions, onDismiss }: { j: Job; actions: ReturnType<typeof 
         : 'Waiting'
       break
     case 'done':
-      status = `${p.items ? `${plural(p.items, 'file')} · ${formatSize(p.bytes)}` : 'Done'}${where}`
+      status = `${p.items ? `${plural(p.items, unit)} · ${formatSize(p.bytes)}` : 'Done'}${where}`
       break
     case 'canceled':
-      status = p.itemsDone ? `Canceled after ${plural(p.itemsDone, 'file')}` : 'Canceled'
+      status = p.itemsDone ? `Canceled after ${plural(p.itemsDone, unit)}` : 'Canceled'
       break
     default:
       status = j.reason || 'Failed'

@@ -58,6 +58,45 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
+  /v1/setup/restore:
+    post:
+      operationId: restoreSetup
+      security: []
+      summary: >-
+        Set up a fresh server from a backup file: drives, settings and the
+        login password come back as they were, encryption is unlocked, and
+        a session starts. The passphrase is the one from when the backup was
+        made, or, with recoveryKit (the kit text or the whole saved kit
+        file), the passphrase belonging to that newer kit. Only while not
+        set up; needs the setup token.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [setupToken, passphrase, file]
+              properties:
+                setupToken: { type: string }
+                passphrase: { type: string }
+                recoveryKit: { type: string }
+                autoUnlock: { type: string, enum: ["true", "false"], description: Default true. }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Restored; the session cookie is set.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [createdAt, mounts]
+                properties:
+                  createdAt: { type: string, format: date-time }
+                  mounts: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/session:
     post:
       operationId: login
@@ -81,6 +120,24 @@ paths:
       responses:
         "204": { description: Logged out. }
 
+  /v1/encryption:
+    get:
+      operationId: getEncryption
+      summary: >-
+        Encryption state, whether a key file unlocks it at startup, and the
+        server folder holding the key files (set with XZD_KEY_DIR).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, autoUnlock, keyDir]
+                properties:
+                  state: { type: string, enum: [uninitialized, locked, unlocked] }
+                  autoUnlock: { type: boolean }
+                  keyDir: { type: string }
   /v1/encryption/unlock:
     post:
       operationId: unlock
@@ -629,6 +686,102 @@ paths:
         "204": { description: Removed. }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /v1/settings:
+    get:
+      operationId: getSettings
+      summary: Settings page values (backups, job retries).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+    put:
+      operationId: putSettings
+      summary: Save all settings. Drive folders must be on connected drives.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "200":
+          description: Saved (drive paths tidied).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/backups:
+    get:
+      operationId: getBackupStatus
+      summary: >-
+        Latest backup outcome per destination ("server" or a drive folder),
+        the server's backup folder, and when the next scheduled one is due.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [serverDir, targets]
+                properties:
+                  serverDir: { type: string }
+                  queuedAt: { type: string, format: date-time }
+                  nextAt: { type: [string, "null"], format: date-time }
+                  targets:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/BackupTargetStatus" }
+  /v1/backups/run:
+    post:
+      operationId: runBackup
+      summary: >-
+        Back up now: the database (minus the search index, caches, sessions
+        and jobs) and the server secret, encrypted with the master key, to
+        every destination, then prune to the newest `keep`. Returns the
+        backup job already queued or running, if any. Needs encryption
+        unlocked: while locked, the job waits.
+      responses:
+        "201":
+          description: Queued (or the one already queued).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+  /v1/backups/verify:
+    post:
+      operationId: verifyBackup
+      summary: >-
+        Read the newest backup at a destination back, decrypt it and check
+        the database inside. A damaged or unreadable backup is reported with
+        ok=false.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target: { type: string, description: '"server" or a drive folder from the settings' }
+      responses:
+        "200":
+          description: Checked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, target]
+                properties:
+                  ok: { type: boolean }
+                  error: { type: string }
+                  target: { type: string }
+                  file: { type: string }
+                  createdAt: { type: string, format: date-time }
+                  appVersion: { type: string }
+                  sameServerKey: { type: boolean }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
   /v1/trash:
     get:
       operationId: listTrash
@@ -1005,12 +1158,38 @@ components:
         from: { type: string, example: /drive1/photos }
         to: { type: string, example: /gdrive/photos }
         replace: { type: boolean }
+    Settings:
+      type: object
+      required: [backup, jobs]
+      properties:
+        backup:
+          type: object
+          required: [enabled, everyHours, keep, server, drives]
+          properties:
+            enabled: { type: boolean }
+            everyHours: { type: integer, minimum: 1, maximum: 168 }
+            keep: { type: integer, minimum: 1, maximum: 100 }
+            server: { type: boolean, description: Write backups to the server's backup folder. }
+            drives: { type: array, maxItems: 10, items: { type: string }, description: Drive folders, e.g. /gdrive/backups. }
+        jobs:
+          type: object
+          required: [maxAttempts]
+          properties:
+            maxAttempts: { type: integer, minimum: 1, maximum: 20, description: Attempts for new and retried jobs. }
+    BackupTargetStatus:
+      type: object
+      properties:
+        okAt: { type: string, format: date-time }
+        file: { type: string }
+        size: { type: integer, format: int64 }
+        error: { type: string }
+        errorAt: { type: string, format: date-time }
     Job:
       type: object
       required: [id, kind, state, params, attempts, maxAttempts, progress, createdAt, updatedAt]
       properties:
         id: { type: string }
-        kind: { type: string, enum: [transfer, convert] }
+        kind: { type: string, enum: [transfer, convert, backup] }
         state: { type: string, enum: [queued, running, done, failed, canceled] }
         params: { type: object, description: "What the job was created with (transfer: move and items; convert: paths, encrypt, setPolicy)." }
         attempts: { type: integer }

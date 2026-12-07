@@ -380,18 +380,53 @@ func (r *Rclone) Watch(ctx context.Context, every time.Duration, fn func(p strin
 	if notify == nil {
 		return false
 	}
+	flush := r.f.Features().DirCacheFlush
+	checked := map[string]time.Time{}
 	interval := make(chan time.Duration, 1)
 	interval <- every
 	notify(ctx, func(p string, t fs.EntryType) {
-		if !IsTemp(path.Base(p)) {
-			fn(p, t == fs.EntryDirectory)
+		if IsTemp(path.Base(p)) {
+			return
 		}
+		if t == fs.EntryDirectory && flush != nil {
+			// Before anyone re-lists it: a stale path → ID mapping would
+			// make the old listing come back and be cached again.
+			r.recheckDir(ctx, p, checked, flush)
+		}
+		fn(p, t == fs.EntryDirectory)
 	}, interval)
 	go func() {
 		<-ctx.Done()
 		close(interval) // stops rclone's poller
 	}()
 	return true
+}
+
+// recheckDir drops the backend's path → folder ID cache when a folder the
+// change feed mentioned isn't at that path any more. Drive resolves a path
+// one folder at a time and remembers each ID until restart, so a folder
+// renamed, moved or trashed in Drive itself would otherwise keep answering
+// to its old path: listing it shows the folder, and uploads there land in
+// the moved (or trashed) folder. Only real moves flush, since a flush also
+// costs the feed the paths of folders not looked up again since.
+// checked skips paths seen in the last two seconds (one change is often
+// reported twice, as its old and new path); it is used from the feed's
+// single goroutine only.
+func (r *Rclone) recheckDir(ctx context.Context, p string, checked map[string]time.Time, flush func()) {
+	now := time.Now()
+	for k, at := range checked {
+		if now.Sub(at) > 2*time.Second {
+			delete(checked, k)
+		}
+	}
+	if _, seen := checked[p]; seen {
+		return
+	}
+	checked[p] = now
+	if e, err := r.Stat(ctx, p); err == nil && e.IsDir {
+		return
+	}
+	flush()
 }
 
 // readErrs remembers why reading the data to upload failed. Providers'

@@ -224,6 +224,7 @@ fun HomeScreen(nav: NavHostController) {
                 }
             }
         }
+        MoveBar(null)
         ShareBar(null, null)
     }
 
@@ -269,6 +270,7 @@ fun FolderScreen(path: String, nav: NavHostController) {
     val ctx = LocalContext.current
     val uploads by ctx.uploads.all.collectAsState()
     val uploader = rememberUploader(path)
+    val sel = remember(path) { Selection() }
 
     suspend fun load(refresh: Boolean = false) {
         // A stale listing is shown at once while the server fetches a new one.
@@ -296,7 +298,8 @@ fun FolderScreen(path: String, nav: NavHostController) {
     val name = path.trimEnd('/').substringAfterLast('/')
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        XzTopBar(name, crumb(path), onBack = { nav.popBackStack() }) {
+        if (sel.active) SelectionBar(sel, entries.orEmpty(), onChanged = { scope.launch { load(true) } })
+        else XzTopBar(name, crumb(path), onBack = { nav.popBackStack() }) {
             IconButton(onClick = { nav.navigate(Routes.SEARCH) }) { Icon(Icons.Outlined.Search, "Search") }
             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -326,18 +329,19 @@ fun FolderScreen(path: String, nav: NavHostController) {
                     // Some drives (Google Drive) allow two files with the same name, so the
                     // path alone isn't a unique key.
                     itemsIndexed(sorted(entries, sort), key = { i, e -> if (e.duplicate) "${e.path}#$i" else e.path }) { _, e ->
-                        EntryRow(e, onClick = { nav.open(e) }, onMore = { sheetFor = e })
+                        SelectableRow(e, sel, onMore = { sheetFor = e }) { nav.open(e) }
                     }
                     item { Spacer(Modifier.height(72.dp)) } // room for the + button
                 }
             }
         }
+        MoveBar(path) { scope.launch { load(true) } }
         ShareBar(path) {
             uploader.start(Inbox.shared, null)
             Inbox.clear()
         }
     }
-    if (Inbox.shared.isEmpty()) {
+    if (Inbox.shared.isEmpty() && Moving.items.isEmpty() && !sel.active) {
         FloatingActionButton(
             onClick = { adding = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
@@ -395,6 +399,7 @@ private fun PathList(
 ) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
+    val sel = remember { Selection() }
     var items by remember { mutableStateOf<List<Triple<String, Boolean, String>>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     suspend fun reload() {
@@ -402,16 +407,18 @@ private fun PathList(
     }
     LaunchedEffect(Unit) { reload() }
     Column(Modifier.fillMaxSize()) {
-        XzTopBar(title, onBack = { nav.popBackStack() })
         val list = items
+        val entries = list.orEmpty().map { (p, isDir, _) -> Entry(path = p, name = p.substringAfterLast('/'), isDir = isDir, size = -1, modTime = "") }
+        if (sel.active) SelectionBar(sel, entries, onChanged = { scope.launch { reload() } })
+        else XzTopBar(title, onBack = { nav.popBackStack() })
         when {
             list == null && error != null -> ErrorBox(error!!) { scope.launch { reload() } }
             list == null -> Loading()
             list.isEmpty() -> ErrorBox("Nothing here yet.")
             else -> LazyColumn(Modifier.fillMaxSize()) {
-                items(list, key = { it.first }) { (p, isDir, meta) ->
-                    val e = Entry(path = p, name = p.substringAfterLast('/'), isDir = isDir, size = -1, modTime = "")
-                    EntryRow(e, meta = meta, onClick = { nav.open(e) })
+                itemsIndexed(list, key = { _, it -> it.first }) { i, (_, _, meta) ->
+                    val e = entries[i]
+                    SelectableRow(e, sel, meta = meta) { nav.open(e) }
                 }
             }
         }

@@ -100,7 +100,7 @@ fun uniqueName(name: String, taken: Set<String>): String {
     }
 }
 
-private enum class Clash(val label: String) { KeepBoth("Keep both"), Replace("Replace"), Skip("Skip") }
+internal enum class Clash(val label: String) { KeepBoth("Keep both"), Replace("Replace"), Skip("Skip") }
 
 /** Uploads into one folder: reads the picks, asks about name clashes, then queues them. */
 class Uploader internal constructor(

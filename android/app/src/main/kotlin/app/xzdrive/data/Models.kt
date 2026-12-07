@@ -106,3 +106,6 @@ data class UploadSession(
 
 @Serializable
 data class Policy(val encrypt: Boolean, val source: String, val from: String? = null)
+
+/** One item of a copy or move: [to] is the full new path. */
+data class Transfer(val from: String, val to: String, val replace: Boolean = false)

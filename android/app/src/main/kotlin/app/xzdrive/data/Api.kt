@@ -12,7 +12,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -145,6 +148,27 @@ class Api(private val context: Context) {
     })
 
     suspend fun trash(path: String) = send("POST", "/v1/fs/delete", buildJsonObject { put("path", path) })
+
+    /** Copies or moves items (also between drives) as a background job. */
+    suspend fun transfer(move: Boolean, items: List<Transfer>) = send("POST", "/v1/jobs/transfer", buildJsonObject {
+        put("move", move)
+        putJsonArray("items") {
+            items.forEach { t ->
+                addJsonObject {
+                    put("from", t.from)
+                    put("to", t.to)
+                    if (t.replace) put("replace", true)
+                }
+            }
+        }
+    })
+
+    /** Encrypts or decrypts files and whole folders as a background job; folders also get that policy with [setPolicy]. */
+    suspend fun convertMany(paths: List<String>, encrypt: Boolean, setPolicy: Boolean) = send("POST", "/v1/jobs/convert", buildJsonObject {
+        putJsonArray("paths") { paths.forEach { add(it) } }
+        put("encrypt", encrypt)
+        if (setPolicy) put("setPolicy", true)
+    })
     suspend fun convert(path: String, encrypt: Boolean) = send("POST", "/v1/fs/convert", buildJsonObject {
         put("path", path)
         put("encrypt", encrypt)

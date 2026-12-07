@@ -22,6 +22,9 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.OfflinePin
+import androidx.compose.runtime.collectAsState
+import app.xzdrive.offline
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.MoreVert
@@ -178,6 +181,11 @@ fun EntryRow(
                 if (e.encrypted) {
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.Lock, "Encrypted", tint = encColor, modifier = Modifier.size(14.dp))
+                }
+                val kept = LocalContext.current.offline.state.collectAsState().value
+                if (e.path in kept.files || kept.pins.any { it.path == e.path }) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Outlined.OfflinePin, "Available offline", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
                 }
             }
             Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

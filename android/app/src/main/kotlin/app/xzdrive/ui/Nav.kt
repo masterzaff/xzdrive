@@ -79,6 +79,7 @@ object Routes {
     const val RECENT = "recent"
     const val TRASH = "trash"
     const val BACKUP = "backup"
+    const val OFFLINE = "offline"
     const val ACTIVITY = "activity"
     const val SETTINGS = "settings"
 
@@ -186,6 +187,7 @@ private fun Main(api: Api) {
                 composable(Routes.RECENT) { RecentScreen(nav) }
                 composable(Routes.TRASH) { TrashScreen(nav) }
                 composable(Routes.BACKUP) { BackupScreen(nav) }
+                composable(Routes.OFFLINE) { OfflineScreen(nav) }
                 composable(Routes.ACTIVITY) { ActivityScreen() }
                 composable(Routes.SETTINGS) { SettingsScreen(nav) }
             }

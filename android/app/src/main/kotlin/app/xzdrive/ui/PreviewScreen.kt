@@ -58,6 +58,8 @@ import app.xzdrive.data.friendly
 import app.xzdrive.data.parentOf
 import coil3.compose.AsyncImage
 import app.xzdrive.api
+import app.xzdrive.offline
+import android.net.Uri
 import coil3.compose.AsyncImagePainter
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
@@ -85,12 +87,15 @@ fun PreviewScreen(path: String, nav: NavHostController) {
                 .onFailure { error = it.friendly() }
         }
     }
-    val listing = ListCache.map[dir]
+    // Without the server, the folder's offline copies stand in for its listing.
+    val ctx = LocalContext.current
+    val kept = remember(dir) { ctx.offline.state.value.files.values.filter { parentOf(it.path) == dir }.map { it.entry() } }
+    val listing = ListCache.map[dir] ?: kept.takeIf { error != null && it.isNotEmpty() }
     val current = listing?.firstOrNull { it.path == path }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
-            error != null -> ErrorBox(error!!)
+            listing == null && error != null -> ErrorBox(error!!)
             listing == null -> Loading()
             current == null -> ErrorBox("This file isn't there any more.")
             current.kind == Kind.Image -> {
@@ -139,8 +144,11 @@ private fun Bar(e: Entry, position: String?, nav: NavHostController) {
 private fun rememberLink(e: Entry): Result<String>? {
     val app = LocalApp.current
     val unlocked = LocalUnlocked.current // a file that needed unlocking is tried again once it is
+    val ctx = LocalContext.current
     val link by produceState<Result<String>?>(null, e.path, e.version, unlocked) {
-        value = app.guard { app.api.link(e.path) }
+        // A copy kept on the phone opens without the server.
+        val copy = ctx.offline.copyOf(e.path)
+        value = if (copy != null) Result.success(Uri.fromFile(copy).toString()) else app.guard { app.api.link(e.path) }
     }
     return link
 }
@@ -150,7 +158,7 @@ private fun rememberLink(e: Entry): Result<String>? {
 private fun rememberWhy(link: String?, failed: Boolean): String? {
     val app = LocalApp.current
     val why by produceState<String?>(null, link, failed) {
-        value = if (failed && link != null) app.api.probe(link) else null
+        value = if (failed && link != null && !link.startsWith("file:")) app.api.probe(link) else null
     }
     return why
 }

@@ -1,0 +1,13 @@
+# Serves the built web app (web/dist). TLS is the tunnel's or proxy's job.
+:80 {
+	root * /srv
+	encode zstd gzip
+	# Hashed asset files never change: cache them for a year.
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	# Everything else is the app shell; check for a new one each time.
+	header ?Cache-Control "no-cache"
+	# A single-page app: unknown paths get index.html.
+	try_files {path} /index.html
+	file_server
+}

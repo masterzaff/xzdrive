@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -18,7 +19,15 @@ var ErrNotFound = errors.New("store: not found")
 
 type Store struct{ db *sql.DB }
 
-const schema = `
+// migrations bring a database up to date, in order, each exactly once;
+// PRAGMA user_version records how many have run. Never change one that has
+// shipped: add a new one at the end (ALTER TABLE, CREATE INDEX, data fixes).
+var migrations = []string{
+	schemaV1,
+}
+
+// schemaV1 is the schema as of the first release (2026-12-07).
+const schemaV1 = `
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
 	value BLOB NOT NULL
@@ -123,11 +132,60 @@ func Open(path string) (*Store, error) {
 	if path == ":memory:" {
 		db.SetMaxOpenConns(1) // each connection would get its own memory DB
 	}
-	if _, err := db.Exec(schema); err != nil {
+	if err := migrate(context.Background(), db, path, migrations); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("store: migrate: %w", err)
+		return nil, err
 	}
 	return &Store{db: db}, nil
+}
+
+// SchemaVersion is the database version this build expects.
+func SchemaVersion() int { return len(migrations) }
+
+// migrate applies the migrations the database hasn't had yet, each in its own
+// transaction with its version bump. An existing database is copied first
+// (to "<path>.before-v<N>"), so a bad upgrade can be undone by hand.
+func migrate(ctx context.Context, db *sql.DB, path string, ms []string) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var v int
+	if err := conn.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v); err != nil {
+		return fmt.Errorf("store: read schema version: %w", err)
+	}
+	if v > len(ms) {
+		return fmt.Errorf("store: the database is from a newer xzdrive (schema v%d, this build knows up to v%d); run the newer version or restore a backup", v, len(ms))
+	}
+	if v == len(ms) {
+		return nil
+	}
+	if v > 0 && path != ":memory:" {
+		dst := fmt.Sprintf("%s.before-v%d", path, len(ms))
+		_ = os.Remove(dst) // a copy left by an upgrade that failed earlier
+		if _, err := conn.ExecContext(ctx, `VACUUM INTO ?`, dst); err != nil {
+			return fmt.Errorf("store: copy the database before upgrading: %w", err)
+		}
+	}
+	for i := v; i < len(ms); i++ {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, ms[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("store: migration %d: %w", i+1, err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("store: migration %d: %w", i+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("store: migration %d: %w", i+1, err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

@@ -57,6 +57,15 @@ import app.xzdrive.data.Entry
 import app.xzdrive.data.friendly
 import app.xzdrive.data.parentOf
 import coil3.compose.AsyncImage
+import app.xzdrive.api
+import coil3.compose.AsyncImagePainter
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.blur
 import kotlinx.coroutines.launch
 
 private val White = Color(0xFFF2F2F2)
@@ -125,13 +134,66 @@ private fun Bar(e: Entry, position: String?, nav: NavHostController) {
     })
 }
 
+/** A file's signed URL: null while it's made, then the URL or why it failed. */
 @Composable
-private fun rememberLink(e: Entry): String? {
+private fun rememberLink(e: Entry): Result<String>? {
     val app = LocalApp.current
-    val link by produceState<String?>(null, e.path, e.version) {
-        value = app.guard { app.api.link(e.path) }.getOrNull()
+    val unlocked = LocalUnlocked.current // a file that needed unlocking is tried again once it is
+    val link by produceState<Result<String>?>(null, e.path, e.version, unlocked) {
+        value = app.guard { app.api.link(e.path) }
     }
     return link
+}
+
+/** Asks the server why a file didn't load, for the broken state. */
+@Composable
+private fun rememberWhy(link: String?, failed: Boolean): String? {
+    val app = LocalApp.current
+    val why by produceState<String?>(null, link, failed) {
+        value = if (failed && link != null) app.api.probe(link) else null
+    }
+    return why
+}
+
+/** The small list thumbnail (usually cached already), blurred, behind a spinner. */
+@Composable
+private fun Placeholder(e: Entry) {
+    val ctx = LocalContext.current
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (e.hasThumb && (!e.encrypted || LocalUnlocked.current)) {
+            AsyncImage(
+                model = ctx.api.thumbUrl(e),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().blur(12.dp).graphicsLayer { alpha = 0.7f },
+            )
+        } else {
+            Icon(e.kind.icon(), null, tint = Dim.copy(alpha = 0.5f), modifier = Modifier.size(96.dp))
+        }
+        CircularProgressIndicator(color = White, modifier = Modifier.size(36.dp), strokeWidth = 3.dp)
+    }
+}
+
+/** A file that couldn't be shown: a broken-image card with the reason. */
+@Composable
+private fun Broken(e: Entry, why: String?) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            if (e.kind == Kind.Image) Icons.Outlined.BrokenImage else Icons.Outlined.ErrorOutline,
+            null, tint = Dim, modifier = Modifier.size(72.dp),
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(if (e.kind == Kind.Image) "Couldn't show this image" else "Couldn't play this file", color = White, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            why ?: if (e.encrypted) "It may be damaged, or encrypted with a key this server doesn't have." else "It may be damaged or in a format this phone can't open.",
+            color = Dim, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+        )
+    }
 }
 
 @Composable
@@ -157,6 +219,10 @@ private fun ZoomImage(e: Entry, onZoom: (Boolean) -> Unit) {
         offset = if (scale > 1f) offset + pan else Offset.Zero
         onZoom(scale > 1f)
     }
+    var img by remember(link) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
+    val url = link?.getOrNull()
+    val failed = link?.isFailure == true || img is AsyncImagePainter.State.Error
+    val why = link?.exceptionOrNull()?.friendly() ?: rememberWhy(url, failed)
     Box(
         Modifier
             .fillMaxSize()
@@ -174,12 +240,14 @@ private fun ZoomImage(e: Entry, onZoom: (Boolean) -> Unit) {
             .transformable(state, canPan = { scale > 1f }),
         contentAlignment = Alignment.Center,
     ) {
-        if (link == null) {
-            CircularProgressIndicator(color = White)
+        if (failed) {
+            Broken(e, why)
         } else {
-            AsyncImage(
-                model = link,
+            if (img !is AsyncImagePainter.State.Success) Placeholder(e)
+            if (url != null) AsyncImage(
+                model = url,
                 contentDescription = e.name,
+                onState = { img = it },
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     scaleX = scale
                     scaleY = scale
@@ -195,19 +263,46 @@ private fun ZoomImage(e: Entry, onZoom: (Boolean) -> Unit) {
 private fun Player(e: Entry) {
     val ctx = LocalContext.current
     val link = rememberLink(e)
+    val url = link?.getOrNull()
+    var ready by remember { mutableStateOf(false) }
+    var playError by remember { mutableStateOf(false) }
     val player = remember { ExoPlayer.Builder(ctx).build() }
-    DisposableEffect(Unit) { onDispose { player.release() } }
-    LaunchedEffect(link) {
-        if (link != null) {
-            player.setMediaItem(MediaItem.fromUri(link))
+    DisposableEffect(Unit) {
+        val l = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) ready = true
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                playError = true
+            }
+        }
+        player.addListener(l)
+        onDispose {
+            player.removeListener(l)
+            player.release()
+        }
+    }
+    LaunchedEffect(url) {
+        if (url != null) {
+            player.setMediaItem(MediaItem.fromUri(url))
             player.prepare()
             player.playWhenReady = true
         }
     }
-    AndroidView(
-        factory = { PlayerView(it).apply { this.player = player } },
-        modifier = Modifier.fillMaxSize().padding(top = 56.dp),
-    )
+    val failed = link?.isFailure == true || playError
+    val why = link?.exceptionOrNull()?.friendly() ?: rememberWhy(url, failed)
+    Box(Modifier.fillMaxSize().padding(top = 56.dp)) {
+        when {
+            failed -> Broken(e, why)
+            else -> {
+                AndroidView(
+                    factory = { PlayerView(it).apply { this.player = player } },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (!ready) Placeholder(e)
+            }
+        }
+    }
 }
 
 @Composable

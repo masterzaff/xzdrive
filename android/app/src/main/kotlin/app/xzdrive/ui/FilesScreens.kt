@@ -1,6 +1,14 @@
 package app.xzdrive.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
+import app.xzdrive.data.Upload
+import app.xzdrive.uploads
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -153,7 +161,7 @@ fun HomeScreen(nav: NavHostController) {
         XzTopBar("Files", actions = {
             IconButton(onClick = { nav.navigate(Routes.SEARCH) }) { Icon(Icons.Outlined.Search, "Search") }
         })
-        PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
+        PullToRefreshBox(isRefreshing = refreshing, modifier = Modifier.weight(1f), onRefresh = {
             scope.launch {
                 refreshing = true
                 load()
@@ -202,6 +210,7 @@ fun HomeScreen(nav: NavHostController) {
                 }
             }
         }
+        ShareBar(null, null)
     }
 }
 
@@ -229,6 +238,10 @@ fun FolderScreen(path: String, nav: NavHostController) {
     var menu by remember { mutableStateOf(false) }
     var sheetFor by remember { mutableStateOf<Entry?>(null) }
     var newFolder by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val uploads by ctx.uploads.all.collectAsState()
+    val uploader = rememberUploader(path)
 
     suspend fun load(refresh: Boolean = false) {
         // A stale listing is shown at once while the server fetches a new one.
@@ -245,8 +258,16 @@ fun FolderScreen(path: String, nav: NavHostController) {
         }
     }
     LaunchedEffect(path) { load() }
+    // Show uploads into this folder once the server has them.
+    val doneHere = uploads.count { it.dir == path && it.state == Upload.State.Done }
+    var seenDone by remember(path) { mutableStateOf(doneHere) }
+    LaunchedEffect(doneHere) {
+        if (doneHere > seenDone) load(true)
+        seenDone = doneHere
+    }
 
     val name = path.trimEnd('/').substringAfterLast('/')
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         XzTopBar(name, crumb(path), onBack = { nav.popBackStack() }) {
             IconButton(onClick = { nav.navigate(Routes.SEARCH) }) { Icon(Icons.Outlined.Search, "Search") }
@@ -267,23 +288,37 @@ fun FolderScreen(path: String, nav: NavHostController) {
                 }
             }
         }
-        PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
+        PullToRefreshBox(isRefreshing = refreshing, modifier = Modifier.weight(1f), onRefresh = {
             scope.launch { refreshing = true; load(true); refreshing = false }
         }) {
             when {
                 entries == null && error != null -> ErrorBox(error!!) { scope.launch { load() } }
                 entries == null -> Loading()
-                entries.isEmpty() -> ErrorBox("This folder is empty.")
+                entries.isEmpty() -> ErrorBox("This folder is empty. Tap + to upload.")
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                     // Some drives (Google Drive) allow two files with the same name, so the
                     // path alone isn't a unique key.
                     itemsIndexed(sorted(entries, sort), key = { i, e -> if (e.duplicate) "${e.path}#$i" else e.path }) { _, e ->
                         EntryRow(e, onClick = { nav.open(e) }, onMore = { sheetFor = e })
                     }
+                    item { Spacer(Modifier.height(72.dp)) } // room for the + button
                 }
             }
         }
+        ShareBar(path) {
+            uploader.start(Inbox.shared, null)
+            Inbox.clear()
+        }
     }
+    if (Inbox.shared.isEmpty()) {
+        FloatingActionButton(
+            onClick = { adding = true },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        ) { Icon(Icons.Outlined.Add, "Add") }
+    }
+    }
+
+    if (adding) AddSheet(path, onNewFolder = { newFolder = true }, onDismiss = { adding = false }, uploader = uploader)
 
     sheetFor?.let { e ->
         ItemSheet(e, nav, onDismiss = { sheetFor = null }, onChanged = { scope.launch { load(true) } })

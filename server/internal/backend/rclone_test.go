@@ -288,3 +288,61 @@ func TestReadErrsOverFlattenedError(t *testing.T) {
 		t.Fatalf("no read error: got %v", got)
 	}
 }
+
+// feedFs is a local Fs whose "change feed" is driven by the test and which
+// counts folder-ID cache flushes.
+type feedFs struct {
+	fs.Fs
+	feat    *fs.Features
+	send    func(string, fs.EntryType)
+	flushes int
+}
+
+func (f *feedFs) Features() *fs.Features { return f.feat }
+
+func TestWatchFlushesMovedFolders(t *testing.T) {
+	ctx := context.Background()
+	b := newLocal(t)
+	f := &feedFs{Fs: b.f}
+	feat := *b.f.Features()
+	feat.ChangeNotify = func(_ context.Context, fn func(string, fs.EntryType), _ <-chan time.Duration) { f.send = fn }
+	feat.DirCacheFlush = func() { f.flushes++ }
+	f.feat = &feat
+	b.f = f
+	for _, d := range []string{"keep", "new"} {
+		if err := b.Mkdir(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	var flushesAtNotify []int
+	if !b.Watch(ctx, time.Minute, func(p string, isDir bool) {
+		got = append(got, p)
+		flushesAtNotify = append(flushesAtNotify, f.flushes)
+	}) {
+		t.Fatal("Watch not started")
+	}
+
+	// A folder created where it's reported: nothing to flush.
+	f.send("new", fs.EntryDirectory)
+	// A file change never flushes.
+	f.send("keep/a.txt", fs.EntryObject)
+	if f.flushes != 0 {
+		t.Fatalf("flushed %d times for changes that moved nothing", f.flushes)
+	}
+	// Renamed old → keep/moved: the old path is gone, so flush before notifying.
+	f.send("old", fs.EntryDirectory)
+	f.send("keep", fs.EntryDirectory)
+	if f.flushes != 1 || flushesAtNotify[2] != 1 {
+		t.Fatalf("flushes = %d, at notify %v; want one flush before the old path's notification", f.flushes, flushesAtNotify)
+	}
+	// Trashed: reported twice right away (as its old and new path), checked once.
+	f.send("trashed", fs.EntryDirectory)
+	f.send("trashed", fs.EntryDirectory)
+	if f.flushes != 2 {
+		t.Fatalf("flushes = %d, want 2", f.flushes)
+	}
+	if want := "new keep/a.txt old keep trashed trashed"; strings.Join(got, " ") != want {
+		t.Fatalf("notified %q, want %q", strings.Join(got, " "), want)
+	}
+}

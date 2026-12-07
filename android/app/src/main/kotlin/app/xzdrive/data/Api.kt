@@ -112,6 +112,7 @@ class Api(private val context: Context) {
                 it[KEY_SESSION] = tok
             }
             _signedIn.value = true
+            DocsProvider.rootsChanged(context)
         }
     }
 
@@ -124,6 +125,7 @@ class Api(private val context: Context) {
         session = null
         context.store.edit { it.remove(KEY_SESSION) }
         _signedIn.value = false
+        DocsProvider.rootsChanged(context)
     }
 
     // --- calls ---

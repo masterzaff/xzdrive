@@ -163,7 +163,7 @@ func (s *Server) getBackupStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	var next *time.Time
 	if set.Enabled {
-		t := st.QueuedAt.Add(time.Duration(set.EveryHours) * time.Hour)
+		t := set.NextAt(st.QueuedAt, time.Now())
 		if t.Before(time.Now()) {
 			t = time.Now()
 		}

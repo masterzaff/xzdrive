@@ -19,10 +19,13 @@ const inputCls =
 const schedules = [
   [6, 'Every 6 hours'],
   [12, 'Every 12 hours'],
-  [24, 'Every day'],
+  [24, 'Every 24 hours'],
+  ['daily', 'Every day at…'],
   [48, 'Every 2 days'],
   [168, 'Every week'],
 ] as const
+
+const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 export function SettingsPage() {
   const settings = useQuery({ queryKey: ['settings'], queryFn: async () => unwrap(await api.GET('/v1/settings')) })
@@ -111,8 +114,12 @@ function SettingsForm({ saved: savedAll }: { saved: Settings }) {
             <select
               className={inputCls}
               disabled={!b.enabled}
-              value={b.everyHours}
-              onChange={(e) => setB({ everyHours: Number(e.target.value) })}
+              value={b.schedule === 'daily' ? 'daily' : b.everyHours}
+              onChange={(e) =>
+                e.target.value === 'daily'
+                  ? setB({ schedule: 'daily', timeZone: b.timeZone || browserZone })
+                  : setB({ schedule: 'interval', everyHours: Number(e.target.value) })
+              }
             >
               {!schedules.some(([h]) => h === b.everyHours) && <option value={b.everyHours}>Every {b.everyHours} hours</option>}
               {schedules.map(([h, label]) => (
@@ -122,6 +129,19 @@ function SettingsForm({ saved: savedAll }: { saved: Settings }) {
               ))}
             </select>
           </label>
+          {b.schedule === 'daily' && (
+            <label className="flex items-center gap-2">
+              <input
+                type="time"
+                required
+                className={inputCls}
+                disabled={!b.enabled}
+                value={b.dailyAt}
+                onChange={(e) => e.target.value && setB({ dailyAt: e.target.value, timeZone: browserZone })}
+              />
+              <span className="text-muted">{(b.timeZone || 'server time').replace(/_/g, ' ')}</span>
+            </label>
+          )}
           <label className="flex items-center gap-2">
             <span className="text-muted">Keep the newest</span>
             <input

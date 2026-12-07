@@ -40,6 +40,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // daily backup times in any time zone, even without the OS's zone files
 
 	"xzdrive/internal/api"
 	"xzdrive/internal/backend"

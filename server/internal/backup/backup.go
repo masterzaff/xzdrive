@@ -36,11 +36,22 @@ func FileName(t time.Time) string {
 	return "xzdrive-" + t.UTC().Format("20060102T150405Z") + ".backup.xzd"
 }
 
+// Schedules.
+const (
+	ScheduleInterval = "interval" // every EveryHours hours
+	ScheduleDaily    = "daily"    // once a day at DailyAt in TimeZone
+)
+
 // Settings say where and how often to back up.
 type Settings struct {
-	Enabled    bool `json:"enabled"`
-	EveryHours int  `json:"everyHours"`
-	Keep       int  `json:"keep"`
+	Enabled    bool   `json:"enabled"`
+	Schedule   string `json:"schedule"`
+	EveryHours int    `json:"everyHours"`
+	// DailyAt is "HH:MM" in TimeZone (an IANA name such as "Asia/Jakarta";
+	// empty: the server's own time zone).
+	DailyAt  string `json:"dailyAt"`
+	TimeZone string `json:"timeZone"`
+	Keep     int    `json:"keep"`
 	// Server writes backups to the server's backup folder.
 	Server bool `json:"server"`
 	// Drives are folders on drives, e.g. "/gdrive/backups/xzdrive".
@@ -48,12 +59,29 @@ type Settings struct {
 }
 
 // DefaultSettings: daily to the server's folder, keeping 14.
-var DefaultSettings = Settings{Enabled: true, EveryHours: 24, Keep: 14, Server: true, Drives: []string{}}
+var DefaultSettings = Settings{
+	Enabled: true, Schedule: ScheduleInterval, EveryHours: 24, DailyAt: "03:00", Keep: 14, Server: true, Drives: []string{},
+}
 
 // Validate checks ranges and tidies drive paths.
 func (s *Settings) Validate() error {
+	if s.Schedule == "" {
+		s.Schedule = ScheduleInterval
+	}
+	if s.Schedule != ScheduleInterval && s.Schedule != ScheduleDaily {
+		return fmt.Errorf("unknown schedule %q", s.Schedule)
+	}
 	if s.EveryHours < 1 || s.EveryHours > 24*7 {
 		return errors.New("backups can run every 1 to 168 hours")
+	}
+	if s.DailyAt == "" {
+		s.DailyAt = DefaultSettings.DailyAt
+	}
+	if _, _, err := parseClock(s.DailyAt); err != nil {
+		return err
+	}
+	if _, err := time.LoadLocation(s.TimeZone); err != nil {
+		return fmt.Errorf("unknown time zone %q", s.TimeZone)
 	}
 	if s.Keep < 1 || s.Keep > 100 {
 		return errors.New("keep 1 to 100 backups")
@@ -73,6 +101,44 @@ func (s *Settings) Validate() error {
 	}
 	s.Drives = out
 	return nil
+}
+
+// parseClock reads "HH:MM".
+func parseClock(v string) (h, m int, err error) {
+	t, err := time.Parse("15:04", v)
+	if err != nil {
+		return 0, 0, fmt.Errorf("the time must look like 03:00, not %q", v)
+	}
+	return t.Hour(), t.Minute(), nil
+}
+
+// lastSlot is the latest daily time at or before now.
+func (s Settings) lastSlot(now time.Time) time.Time {
+	loc, err := time.LoadLocation(s.TimeZone)
+	if err != nil {
+		loc = time.Local
+	}
+	h, m, _ := parseClock(s.DailyAt)
+	n := now.In(loc)
+	t := time.Date(n.Year(), n.Month(), n.Day(), h, m, 0, 0, loc)
+	if t.After(now) {
+		t = time.Date(n.Year(), n.Month(), n.Day()-1, h, m, 0, 0, loc)
+	}
+	return t
+}
+
+// NextAt is when the schedule next calls for a backup, given the last one
+// started at queued; a time not after now means one is due. A daily
+// backup missed (the server was off, or locked) runs as soon as it can.
+func (s Settings) NextAt(queued, now time.Time) time.Time {
+	if s.Schedule != ScheduleDaily {
+		return queued.Add(time.Duration(s.EveryHours) * time.Hour)
+	}
+	last := s.lastSlot(now)
+	if queued.Before(last) {
+		return last
+	}
+	return time.Date(last.Year(), last.Month(), last.Day()+1, last.Hour(), last.Minute(), 0, 0, last.Location())
 }
 
 func (s Settings) targets() []string {
@@ -197,7 +263,8 @@ func (s *Service) Due(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return time.Since(st.QueuedAt) >= time.Duration(set.EveryHours)*time.Hour, nil
+	now := time.Now()
+	return !set.NextAt(st.QueuedAt, now).After(now), nil
 }
 
 // Run makes one backup and writes it to every target, pruning old ones.

@@ -44,6 +44,10 @@ data class Upload(
     val error: String? = null,
     val encrypted: Boolean? = null,
     val at: Long = System.currentTimeMillis(),
+    /** Set for folder backups: which backup, the phone file's key and its size:modified when queued. */
+    val backupOf: String? = null,
+    val backupKey: String? = null,
+    val backupStamp: String? = null,
 ) {
     @Serializable
     enum class State { Queued, Uploading, Finalizing, Waiting, Done, Failed }
@@ -148,6 +152,38 @@ class Uploads(private val context: Context) {
 
     /** Items the worker should pick up; ones it was running when the app died count too. */
     fun pending(): List<Upload> = _items.value.filter { it.active }
+
+    /**
+     * Queues backup files. They're read in place (media access or the
+     * folder's kept grant), never copied; the server folder's policy decides
+     * encryption, and an existing file of that name is replaced.
+     */
+    suspend fun addBackups(folder: String, files: List<Pair<LocalFile, String>>) {
+        if (files.isEmpty()) return
+        val new = files.map { (l, dest) ->
+            Upload(
+                id = UUID.randomUUID().toString(),
+                uri = l.uri.toString(),
+                name = dest.substringAfterLast('/'),
+                path = dest,
+                size = l.size,
+                modTime = modTimeOf(l),
+                backupOf = folder,
+                backupKey = l.key,
+                backupStamp = l.stamp,
+            )
+        }
+        lock.withLock {
+            _items.value = _items.value + new
+            save()
+        }
+        UploadWorker.start(context)
+    }
+
+    /** Finished backup items (failed, or done before the file changed) about to be queued again. */
+    suspend fun removeFailedBackups(folder: String, keys: Set<String>) {
+        remove(_items.value.filter { it.backupOf == folder && it.backupKey in keys && it.finished }.map { it.id })
+    }
 
     fun retry(id: String) {
         io.launch {

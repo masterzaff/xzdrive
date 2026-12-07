@@ -43,6 +43,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.outlined.Backup
+import app.xzdrive.backups
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -277,7 +279,7 @@ private fun SettingRow(icon: ImageVector, title: String, sub: String? = null, ti
 }
 
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(nav: NavHostController) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val snack = LocalSnack.current
@@ -316,6 +318,16 @@ fun SettingsScreen() {
             }
             item { SectionLabel("This phone") }
             item {
+                val n = ctx.backups.settings.collectAsState().value
+                SettingRow(Icons.Outlined.Backup, "Folder backup",
+                    when {
+                        n.folders.isEmpty() -> "Back up phone folders, like DCIM/Camera"
+                        !n.enabled -> "Off"
+                        else -> "${n.folders.size} folder" + (if (n.folders.size == 1) "" else "s") + (if (n.wifiOnly) " · Wi-Fi only" else "")
+                    },
+                    onClick = { nav.navigate(Routes.BACKUP) })
+            }
+            item {
                 SettingRow(Icons.AutoMirrored.Outlined.Logout, "Sign out", tint = MaterialTheme.colorScheme.error, onClick = {
                     ListCache.map.clear()
                     scope.launch { app.api.signOut() }
@@ -323,7 +335,7 @@ fun SettingsScreen() {
             }
             item {
                 Text(
-                    "Camera backup, offline files and the Files-app integration come in the next versions.",
+                    "Offline files and the Files-app integration come in the next versions.",
                     Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

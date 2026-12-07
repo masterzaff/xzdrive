@@ -78,6 +78,7 @@ object Routes {
     const val FAVORITES = "favorites"
     const val RECENT = "recent"
     const val TRASH = "trash"
+    const val BACKUP = "backup"
     const val ACTIVITY = "activity"
     const val SETTINGS = "settings"
 
@@ -184,8 +185,9 @@ private fun Main(api: Api) {
                 composable(Routes.FAVORITES) { FavoritesScreen(nav) }
                 composable(Routes.RECENT) { RecentScreen(nav) }
                 composable(Routes.TRASH) { TrashScreen(nav) }
+                composable(Routes.BACKUP) { BackupScreen(nav) }
                 composable(Routes.ACTIVITY) { ActivityScreen() }
-                composable(Routes.SETTINGS) { SettingsScreen() }
+                composable(Routes.SETTINGS) { SettingsScreen(nav) }
             }
         }
         if (app.askUnlock) UnlockDialog(onDone = { app.askUnlock = false })

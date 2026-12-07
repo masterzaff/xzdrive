@@ -46,9 +46,12 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         if (api.server == null) api.load()
         channel(applicationContext)
         var offline = false
+        var backedUp = false
         while (true) {
-            val batch = queue.pending()
+            // Backup files wait for Wi-Fi or charging when those are set; the backup's own run starts them.
+            val batch = queue.pending().filter { it.backupOf == null || Backups.allowedNow(applicationContext) }
             if (batch.isEmpty()) break
+            if (batch.any { it.backupOf != null }) backedUp = true
             runCatching { setForeground(foreground()) } // not allowed from the background on newer Android; it still runs a while
             val sending = Semaphore(PARALLEL)
             coroutineScope {
@@ -73,6 +76,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         queue.trim()
         summary()
+        // The next batch of a folder backup (it queues a limited number at a time).
+        if (backedUp && !offline && queue.all.value.none { it.backupOf != null && it.active }) Backups.runNow(applicationContext)
         return if (offline) Result.retry() else Result.success()
     }
 
@@ -153,7 +158,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             when (s.state) {
                 "done" -> {
                     queue.update(id) { it.copy(state = Upload.State.Done, sent = it.size, error = null, encrypted = s.entry?.encrypted ?: s.encrypt) }
-                    queue.get(id)?.let { queue.release(it) }
+                    queue.get(id)?.let { queue.release(it); applicationContext.backupDone(it) }
                     return
                 }
                 "failed" -> {

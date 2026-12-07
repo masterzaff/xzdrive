@@ -193,7 +193,8 @@ func TestClassify(t *testing.T) {
 		want Class
 	}{
 		{errors.New("googleapi: Error 403: The user's Drive storage quota has been exceeded., storageQuotaExceeded"), Fail},
-		{errors.New("googleapi: Error 403: Rate Limit Exceeded, rateLimitExceeded"), Retry},
+		{errors.New("googleapi: Error 403: Rate Limit Exceeded, rateLimitExceeded"), Throttled},
+		{fmt.Errorf("put: %w", errors.New("HTTP 429 Too Many Requests")), Throttled},
 		{fmt.Errorf("x: %w", backend.ErrExists), Fail},
 		{keys.ErrLocked, Waiting},
 		{errors.New("unexpected EOF"), Retry},
@@ -205,5 +206,57 @@ func TestClassify(t *testing.T) {
 		if Explain(c.err) == "" {
 			t.Errorf("no reason for %q", c.err)
 		}
+	}
+}
+
+func TestProgressResetsAttempts(t *testing.T) {
+	r, _ := newRunner(t)
+	r.MaxAttempts = 2
+	r.ThrottleWait = 10 * time.Millisecond
+	var calls atomic.Int32
+	// Six failures in all, but each attempt finishes a piece first, and two
+	// are rate limits: a job this long and slow still finishes.
+	r.Register("long", func(ctx context.Context, run *Run) error {
+		n := calls.Add(1)
+		if n == 1 {
+			if err := run.Skip(ctx, "file:gone", "/d/gone", "gone"); err != nil {
+				return err
+			}
+		}
+		if n > 6 {
+			return nil
+		}
+		if err := run.MarkDone(ctx, fmt.Sprintf("file:%d", n)); err != nil {
+			return err
+		}
+		if n%3 == 0 {
+			return errors.New("googleapi: Error 403: User rate limit exceeded., userRateLimitExceeded")
+		}
+		return errors.New("read: connection reset by peer")
+	})
+	r.Register("stuck", func(ctx context.Context, run *Run) error {
+		return errors.New("read: connection reset by peer")
+	})
+	if err := r.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	j, err := r.Enqueue(context.Background(), "long", struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := waitState(t, r, j.ID, store.JobDone, store.JobFailed)
+	if v.State != store.JobDone || calls.Load() != 7 {
+		t.Fatalf("long job: %s after %d calls (%s)", v.State, calls.Load(), v.Error)
+	}
+	if v.Progress.SkippedCount != 1 || len(v.Progress.Skipped) != 1 || v.Progress.Skipped[0] != (Skipped{Path: "/d/gone", Why: "gone"}) {
+		t.Fatalf("skipped %+v", v.Progress)
+	}
+	// Without progress, attempts still run out.
+	j, err = r.Enqueue(context.Background(), "stuck", struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := waitState(t, r, j.ID, store.JobFailed); v.Attempts != 2 {
+		t.Fatalf("stuck job: %+v", v)
 	}
 }

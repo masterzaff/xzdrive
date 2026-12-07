@@ -2,6 +2,7 @@ package vfs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"xzdrive/internal/backend"
@@ -25,6 +26,15 @@ func (v *VFS) ConvertMany(ctx context.Context, paths []string, encrypt, setPolic
 			return fmt.Errorf("%s: %w", p, err)
 		}
 		e, err := it.m.B.Stat(ctx, it.rel)
+		if errors.Is(err, backend.ErrNotFound) {
+			// Deleted or moved since the job was made.
+			if !prog.Done("path:" + p) {
+				if err := prog.Skip(ctx, "path:"+p, p, SkipGone); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
@@ -48,6 +58,7 @@ func (v *VFS) ConvertMany(ctx context.Context, paths []string, encrypt, setPolic
 		targets = append(targets, t)
 	}
 	prog.SetTotal(n, bytes)
+	var failed fileFailures
 	for _, t := range targets {
 		for _, f := range t.files {
 			if prog.Done(fileKey(t.m, f.Path)) {
@@ -72,7 +83,17 @@ func (v *VFS) ConvertMany(ctx context.Context, paths []string, encrypt, setPolic
 				prog.Add(0, n)
 			}); err != nil {
 				prog.Add(0, -read)
-				return fmt.Errorf("%s: %w", p, err)
+				if why := skipReason(ctx, t.m, f.Path, err); why != "" {
+					if err := prog.Skip(ctx, key, p, why); err != nil {
+						return err
+					}
+					prog.Add(1, f.Size)
+					continue
+				}
+				if failed.add(p, err) {
+					continue
+				}
+				return errors.Join(fmt.Errorf("%s: %w", p, err), failed.err())
 			}
 			if err := prog.MarkDone(ctx, key); err != nil {
 				return err
@@ -82,5 +103,5 @@ func (v *VFS) ConvertMany(ctx context.Context, paths []string, encrypt, setPolic
 		}
 	}
 	prog.SetCurrent("", 0)
-	return nil
+	return failed.err()
 }

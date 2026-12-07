@@ -930,6 +930,7 @@ export interface components {
             state: "queued" | "running" | "done" | "failed" | "canceled";
             /** @description What the job was created with (transfer: move and items; convert: paths, encrypt, setPolicy). */
             params: Record<string, never>;
+            /** @description Failed tries in a row; an attempt that got some work done before failing starts the count over. Rate limits and locked encryption don't count. */
             attempts: number;
             maxAttempts: number;
             /**
@@ -960,6 +961,14 @@ export interface components {
                  * @description How much of the current file is done.
                  */
                 currentDone?: number;
+                /** @description The first files given up on (at most 50): gone (deleted or moved before their turn) or damaged (unreadable). The job carries on without them. */
+                skipped?: {
+                    path: string;
+                    /** @enum {string} */
+                    why: "gone" | "damaged";
+                }[];
+                /** @description How many files were skipped in all. */
+                skippedCount?: number;
             };
             /** Format: date-time */
             createdAt: string;

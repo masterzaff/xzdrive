@@ -42,7 +42,9 @@ function notice(jobs: Job[]) {
     announced.add(j.id)
     changed = true
     const { title, dest } = describeJob(j)
-    if (j.state === 'done') toast.success(dest ? `${title} to ${baseName(dest)}` : title)
+    const skipped = skippedSummary(j)
+    if (j.state === 'done')
+      toast.success(dest ? `${title} to ${baseName(dest)}` : title, skipped ? { description: `${skipped}. See Activity.` } : undefined)
     else if (j.state === 'failed') toast.error(`${title} failed`, { description: j.reason })
   }
   if (changed) {
@@ -201,4 +203,24 @@ export function useConverting(): ReadonlyMap<string, ConvertState> {
     }
     return out
   }, [jobs])
+}
+
+/** "3 files skipped (2 gone, 1 damaged)", or '' when none were. */
+export function skippedSummary(j: Job): string {
+  const n = j.progress.skippedCount ?? 0
+  if (!n) return ''
+  const list = j.progress.skipped ?? []
+  const gone = list.filter((s) => s.why === 'gone').length
+  const damaged = list.length - gone
+  // The list is capped: say why only when it's complete.
+  let why = ''
+  if (list.length === n) why = gone && damaged ? ` (${gone} gone, ${damaged} damaged)` : gone ? ': gone before their turn' : ': unreadable'
+  return `${n} ${n === 1 ? 'file' : 'files'} skipped${why}`
+}
+
+/** One line per skipped file, for a tooltip. */
+export function skippedList(j: Job): string {
+  const list = j.progress.skipped ?? []
+  const more = (j.progress.skippedCount ?? 0) - list.length
+  return [...list.map((s) => `${s.path} (${s.why})`), ...(more > 0 ? [`…and ${more} more`] : [])].join('\n')
 }

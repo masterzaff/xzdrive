@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -15,6 +19,7 @@ type testProgress struct {
 	items, itemsDone int
 	bytes, bytesDone int64
 	done             map[string]bool
+	skipped          []string
 }
 
 func newTestProgress() *testProgress { return &testProgress{done: map[string]bool{}} }
@@ -41,6 +46,12 @@ func (p *testProgress) MarkDone(_ context.Context, k string) error {
 	defer p.mu.Unlock()
 	p.done[k] = true
 	return nil
+}
+func (p *testProgress) Skip(ctx context.Context, k, path, why string) error {
+	p.mu.Lock()
+	p.skipped = append(p.skipped, why+":"+path)
+	p.mu.Unlock()
+	return p.MarkDone(ctx, k)
 }
 
 func TestTransfer(t *testing.T) {
@@ -200,5 +211,59 @@ func TestConvertMany(t *testing.T) {
 	e.km.Lock()
 	if err := e.v.ConvertMany(ctx, []string{"/d/c"}, false, false, newTestProgress()); !errors.Is(err, ErrLocked) {
 		t.Fatalf("want ErrLocked, got %v", err)
+	}
+}
+
+func TestSkipGoneAndDamaged(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	x, y := rnd(t, 5000), rnd(t, 200_000)
+	e.put(t, "/d/g/x", x, ptr(true))
+	e.put(t, "/d/g/y", y, ptr(true))
+	// Damage y's stored bytes past the header.
+	var stored string
+	des, _ := os.ReadDir(filepath.Join(e.dir, "g"))
+	for _, de := range des {
+		if strings.HasPrefix(de.Name(), "y") {
+			stored = filepath.Join(e.dir, "g", de.Name())
+		}
+	}
+	raw, err := os.ReadFile(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)/2] ^= 0xff
+	if err := os.WriteFile(stored, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	p := newTestProgress()
+	if err := e.v.ConvertMany(ctx, []string{"/d/g", "/d/missing"}, false, false, p); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(p.skipped)
+	if want := []string{"damaged:/d/g/y", "gone:/d/missing"}; !slices.Equal(p.skipped, want) {
+		t.Fatalf("skipped %v, want %v", p.skipped, want)
+	}
+	if st, _ := e.v.Stat(ctx, "/d/g/x"); st.Encrypted || !bytes.Equal(e.read(t, "/d/g/x", 0, -1), x) {
+		t.Fatal("x wasn't decrypted")
+	}
+	if p.itemsDone != p.items || p.items != 2 {
+		t.Fatalf("progress %+v", p)
+	}
+
+	if _, err := e.v.CreateMount(ctx, MountConfig{Name: "e", Type: "local", Root: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	p = newTestProgress()
+	items := []TransferItem{{From: "/d/nope", To: "/e/nope"}, {From: "/d/g/x", To: "/e/x"}}
+	if err := e.v.Transfer(ctx, items, false, p); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.skipped, []string{"gone:/d/nope"}) {
+		t.Fatalf("skipped %v", p.skipped)
+	}
+	if !bytes.Equal(e.read(t, "/e/x", 0, -1), x) {
+		t.Fatal("x wasn't copied")
 	}
 }

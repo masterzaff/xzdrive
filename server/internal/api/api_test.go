@@ -1168,6 +1168,7 @@ func TestJobs(t *testing.T) {
 		Reason   string `json:"reason"`
 		Progress struct {
 			Items, ItemsDone int
+			Skipped          []struct{ Path, Why string }
 		} `json:"progress"`
 	}
 	wait := func(id string) job {
@@ -1202,9 +1203,17 @@ func TestJobs(t *testing.T) {
 	}
 	e.expect(e.do("GET", "/v1/fs/stat?path=/disk/docs", nil, nil), 404)
 
-	// A missing source fails for good, with a reason.
+	// A source that's gone by its turn is skipped and listed.
 	e.expect(e.do("POST", "/v1/jobs/transfer", map[string]any{
 		"items": []map[string]any{{"from": "/disk/nope", "to": "/other/nope"}},
+	}, &j), 201)
+	if j = wait(j.ID); j.State != "done" || len(j.Progress.Skipped) != 1 || j.Progress.Skipped[0].Path != "/disk/nope" || j.Progress.Skipped[0].Why != "gone" {
+		t.Fatalf("job with a missing source: %+v", j)
+	}
+
+	// A taken destination fails for good, with a reason.
+	e.expect(e.do("POST", "/v1/jobs/transfer", map[string]any{
+		"items": []map[string]any{{"from": "/other/docs/a.bin", "to": "/other/docs"}},
 	}, &j), 201)
 	if j = wait(j.ID); j.State != "failed" || j.Reason == "" {
 		t.Fatalf("failing job: %+v", j)

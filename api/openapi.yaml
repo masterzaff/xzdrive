@@ -1192,7 +1192,7 @@ components:
         kind: { type: string, enum: [transfer, convert, backup] }
         state: { type: string, enum: [queued, running, done, failed, canceled] }
         params: { type: object, description: "What the job was created with (transfer: move and items; convert: paths, encrypt, setPolicy)." }
-        attempts: { type: integer }
+        attempts: { type: integer, description: "Failed tries in a row; an attempt that got some work done before failing starts the count over. Rate limits and locked encryption don't count." }
         maxAttempts: { type: integer }
         nextRunAt: { type: string, format: date-time, description: Set while a queued job waits for its next try. }
         error: { type: string, description: The last error, as raised. }
@@ -1208,6 +1208,16 @@ components:
             current: { type: string, description: The path being worked on (running jobs only). }
             currentBytes: { type: integer, format: int64, description: The current file's stored size. }
             currentDone: { type: integer, format: int64, description: How much of the current file is done. }
+            skipped:
+              type: array
+              description: "The first files given up on (at most 50): gone (deleted or moved before their turn) or damaged (unreadable). The job carries on without them."
+              items:
+                type: object
+                required: [path, why]
+                properties:
+                  path: { type: string }
+                  why: { type: string, enum: [gone, damaged] }
+            skippedCount: { type: integer, description: How many files were skipped in all. }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         finishedAt: { type: string, format: date-time }

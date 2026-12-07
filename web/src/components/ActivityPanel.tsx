@@ -2,7 +2,7 @@ import { ArchiveRestore, Check, ChevronDown, ChevronUp, Copy, FolderInput, Lock,
 import { useEffect, useState } from 'react'
 import { baseName } from '../lib/actions'
 import { formatSize } from '../lib/format'
-import { convertOf, describeJob, isActive, isWatched, onJobStarted, transferOf, useJobActions, useJobs, type Job } from '../lib/jobs'
+import { convertOf, describeJob, isActive, isWatched, onJobStarted, skippedList, skippedSummary, transferOf, useJobActions, useJobs, type Job } from '../lib/jobs'
 import { IconButton, Spinner } from '../lib/ui'
 import { cancel, clearFinished, retry, useUploads, type Upload } from '../lib/uploads'
 
@@ -136,6 +136,7 @@ function JobRow({ j, actions, onDismiss }: { j: Job; actions: ReturnType<typeof 
     default:
       status = j.reason || 'Failed'
   }
+  const skipped = skippedSummary(j)
   const detail = j.state === 'running' && p.current ? `Now: ${p.current}` : j.error ? `${status}\n\n${j.error}` : status
   return (
     <li className="group flex items-center gap-3 px-4 py-2">
@@ -149,6 +150,11 @@ function JobRow({ j, actions, onDismiss }: { j: Job; actions: ReturnType<typeof 
         <div className={`truncate text-xs ${j.state === 'failed' ? 'text-danger' : 'text-muted'}`} title={detail}>
           {status}
         </div>
+        {skipped && (
+          <div className="truncate text-xs text-muted" title={skippedList(j)}>
+            {skipped}
+          </div>
+        )}
         {j.state === 'running' && p.bytes > 0 && <Bar value={p.bytesDone} max={p.bytes} />}
         {j.state === 'running' && p.current && (
           <div className="mt-1 truncate text-xs text-muted" title={p.current}>

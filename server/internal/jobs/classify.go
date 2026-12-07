@@ -24,6 +24,9 @@ const (
 	Fail
 	// Waiting: blocked on the user (encryption locked); doesn't use up an attempt.
 	Waiting
+	// Throttled: the provider is rate limiting; waits a while without
+	// using up an attempt.
+	Throttled
 )
 
 type permanent struct{ err error }
@@ -64,6 +67,8 @@ func Classify(err error) Class {
 	switch {
 	case errors.Is(err, keys.ErrLocked):
 		return Waiting
+	case isRateLimit(err):
+		return Throttled
 	case errors.As(err, &p), isQuota(err),
 		errors.Is(err, backend.ErrNotFound), errors.Is(err, backend.ErrExists),
 		errors.Is(err, backend.ErrIsDir), errors.Is(err, backend.ErrNotDir), errors.Is(err, backend.ErrUnsupported),
@@ -95,7 +100,7 @@ func Explain(err error) string {
 	case errors.Is(err, backend.ErrUnsupported):
 		return "The drive doesn't support this."
 	case isRateLimit(err):
-		return "The provider is limiting requests for now."
+		return "The provider is limiting requests for now. It continues on its own."
 	case isNetwork(err):
 		return "Couldn't reach the provider, or the connection was too slow."
 	case strings.Contains(err.Error(), "is unavailable"):

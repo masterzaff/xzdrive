@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"xzdrive/internal/backend"
+	"xzdrive/internal/xzcrypt"
 )
 
 // ErrVerify means a copy didn't read back as the original. The original is
@@ -39,6 +40,55 @@ type Progress interface {
 	SetCurrent(p string, size int64)
 	Done(key string) bool
 	MarkDone(ctx context.Context, key string) error
+	// Skip gives up on one piece for good, marking key done and listing
+	// path with why ("gone" or "damaged").
+	Skip(ctx context.Context, key, path, why string) error
+}
+
+// Why a file was skipped.
+const (
+	SkipGone    = "gone"
+	SkipDamaged = "damaged"
+)
+
+// skipReason says whether err is about the file at rel alone and won't
+// change by trying again: it's gone (checked, since a missing destination
+// folder reads the same) or it can't be read.
+func skipReason(ctx context.Context, m *Mount, rel string, err error) string {
+	switch {
+	case errors.Is(err, backend.ErrNotFound):
+		if _, serr := m.B.Stat(ctx, rel); errors.Is(serr, backend.ErrNotFound) {
+			return SkipGone
+		}
+	case errors.Is(err, xzcrypt.ErrCorrupt), errors.Is(err, xzcrypt.ErrBadSize), errors.Is(err, xzcrypt.ErrUnknownKEK):
+		return SkipDamaged
+	}
+	return ""
+}
+
+// fileFailures collects files that failed in a way worth retrying but
+// specific to them (a copy that didn't verify), so the rest go on.
+type fileFailures []error
+
+// maxFileFailures stops an attempt that fails file after file: the cause
+// is probably not the files.
+const maxFileFailures = 20
+
+// add records err for file p if it is about that file; it reports false
+// for errors that should stop the attempt.
+func (f *fileFailures) add(p string, err error) bool {
+	if !errors.Is(err, ErrVerify) || len(*f) >= maxFileFailures {
+		return false
+	}
+	*f = append(*f, fmt.Errorf("%s: %w", p, err))
+	return true
+}
+
+func (f fileFailures) err() error {
+	if len(f) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d files failed and will be tried again: %w", len(f), errors.Join(f...))
 }
 
 type transferMount struct {
@@ -97,19 +147,24 @@ func (v *VFS) Transfer(ctx context.Context, items []TransferItem, move bool, pro
 			}
 		}
 	}
+	var failed fileFailures
 	for _, pi := range plan {
 		if pi.skip {
 			continue
 		}
-		if err := v.runItem(ctx, pi, move, prog); err != nil {
-			return err
+		n := len(failed)
+		if err := v.runItem(ctx, pi, move, prog, &failed); err != nil {
+			return errors.Join(err, failed.err())
+		}
+		if len(failed) > n {
+			continue // not finished: the next attempt redoes its failed files
 		}
 		if err := prog.MarkDone(ctx, itemKey(pi.i)); err != nil {
 			return err
 		}
 	}
 	prog.SetCurrent("", 0)
-	return nil
+	return failed.err()
 }
 
 func itemKey(i int) string                { return fmt.Sprintf("item:%d", i) }
@@ -143,6 +198,11 @@ func (v *VFS) planItem(ctx context.Context, i int, it TransferItem, move bool, p
 		// An earlier attempt moved everything but stopped before noting it.
 		pi.skip = true
 		return pi, nil
+	}
+	if errors.Is(err, backend.ErrNotFound) {
+		// Deleted or moved since the job was made: nothing to do for it.
+		pi.skip = true
+		return pi, prog.Skip(ctx, itemKey(i), it.From, SkipGone)
 	}
 	if err != nil {
 		return pi, err
@@ -222,7 +282,7 @@ func rebase(p string, src, dst transferMount) string {
 	return dst.rel + strings.TrimPrefix(p, src.rel)
 }
 
-func (v *VFS) runItem(ctx context.Context, pi plannedItem, move bool, prog Progress) error {
+func (v *VFS) runItem(ctx context.Context, pi plannedItem, move bool, prog Progress, failed *fileFailures) error {
 	if pi.src.m == pi.dst.m && move {
 		prog.SetCurrent(join(pi.src.m.Name, pi.src.rel), 0)
 		return v.Move(ctx, join(pi.src.m.Name, pi.src.rel), join(pi.dst.m.Name, pi.dst.rel))
@@ -246,6 +306,17 @@ func (v *VFS) runItem(ctx context.Context, pi plannedItem, move bool, prog Progr
 			to = rebase(f.Path, pi.src, pi.dst)
 		}
 		if err := v.copyFile(ctx, pi.src.m, f, pi.dst.m, to, prog); err != nil {
+			p := join(pi.src.m.Name, f.Path)
+			if why := skipReason(ctx, pi.src.m, f.Path, err); why != "" {
+				if err := prog.Skip(ctx, key, p, why); err != nil {
+					return err
+				}
+				prog.Add(1, f.Size)
+				continue
+			}
+			if failed.add(p, err) {
+				continue
+			}
 			return err
 		}
 		if move {
@@ -258,7 +329,7 @@ func (v *VFS) runItem(ctx context.Context, pi plannedItem, move bool, prog Progr
 		}
 		prog.Add(1, 0)
 	}
-	if move && pi.isDir {
+	if move && pi.isDir && len(*failed) == 0 {
 		return v.removeEmptyDirs(ctx, pi.src.m, append([]string{pi.src.rel}, pi.dirs...))
 	}
 	return nil

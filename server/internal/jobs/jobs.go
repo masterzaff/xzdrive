@@ -4,6 +4,12 @@
 // A job survives restarts: a job that was running when the process stopped
 // is queued again and resumes, because each kind records finished pieces
 // (Run.MarkDone) and skips them on the next attempt.
+//
+// Long jobs: MaxAttempts counts failures in a row, so an attempt that
+// finished some pieces before failing starts the count over. Rate limits
+// and locked encryption wait without using up attempts. Pieces that can
+// never be done (a file deleted meanwhile, a damaged file) are skipped
+// with Run.Skip and listed, rather than failing the whole job.
 package jobs
 
 import (
@@ -14,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +44,12 @@ const (
 	KeepFinished = 50
 	// lockedWait is how long a job waits for encryption to be unlocked.
 	lockedWait = time.Minute
+	// DefaultThrottleWait is how long a rate-limited job waits. Providers'
+	// clients already retry short limits, so one that gets here is a long
+	// one (e.g. Google Drive's daily upload limit).
+	DefaultThrottleWait = 15 * time.Minute
+	// maxSkippedShown caps the skipped pieces listed in a job's progress.
+	maxSkippedShown = 50
 )
 
 // Backoff is the wait before attempt n+1 after n failures: 1m, 2m, 4m, …
@@ -55,9 +69,10 @@ type Runner struct {
 
 	// Settable before Start. MaxAttempts can change later with
 	// SetMaxAttempts.
-	Workers     int
-	MaxAttempts int
-	Backoff     func(failures int) time.Duration
+	Workers      int
+	MaxAttempts  int
+	Backoff      func(failures int) time.Duration
+	ThrottleWait time.Duration
 	// OnFinish, if set, is called after a job leaves the running state.
 	OnFinish func(store.Job)
 
@@ -78,14 +93,15 @@ func New(st *store.Store, log *slog.Logger) *Runner {
 		log = slog.Default()
 	}
 	return &Runner{
-		st:          st,
-		log:         log,
-		kinds:       map[string]Func{},
-		Workers:     DefaultWorkers,
-		MaxAttempts: DefaultMaxAttempts,
-		Backoff:     Backoff,
-		active:      map[string]*active{},
-		wake:        make(chan struct{}, 1),
+		st:           st,
+		log:          log,
+		kinds:        map[string]Func{},
+		Workers:      DefaultWorkers,
+		MaxAttempts:  DefaultMaxAttempts,
+		Backoff:      Backoff,
+		ThrottleWait: DefaultThrottleWait,
+		active:       map[string]*active{},
+		wake:         make(chan struct{}, 1),
 	}
 }
 
@@ -227,7 +243,13 @@ func (r *Runner) finish(ctx context.Context, j store.Job, a *active, err error) 
 		switch Classify(err) {
 		case Waiting:
 			j.State, j.Attempts, j.NextRunAt = store.JobQueued, j.Attempts-1, now.Add(lockedWait)
+		case Throttled:
+			j.State, j.Attempts, j.NextRunAt = store.JobQueued, j.Attempts-1, now.Add(r.ThrottleWait)
 		case Retry:
+			if a.prog.progressed() {
+				// It got somewhere: count failures afresh from this one.
+				j.Attempts = 1
+			}
 			if j.Attempts < j.MaxAttempts {
 				j.State, j.NextRunAt = store.JobQueued, now.Add(r.Backoff(j.Attempts))
 			} else {
@@ -396,10 +418,30 @@ type progress struct {
 	curSize   int64 // stored size of the current file
 	curDone   int64 // bytes of it handled so far
 	done      map[string]bool
+	marked    int // pieces finished or skipped in this attempt
+	skipped   []Skipped
 }
 
+// skipPrefix marks skipped pieces among a job's done keys:
+// "skip:<why>:<path>".
+const skipPrefix = "skip:"
+
 func newProgress(st *store.Store, jobID string, done map[string]bool) *progress {
-	return &progress{st: st, jobID: jobID, done: done}
+	p := &progress{st: st, jobID: jobID, done: done}
+	for k := range done {
+		if rest, ok := strings.CutPrefix(k, skipPrefix); ok {
+			why, path, _ := strings.Cut(rest, ":")
+			p.skipped = append(p.skipped, Skipped{Path: path, Why: why})
+		}
+	}
+	slices.SortFunc(p.skipped, func(a, b Skipped) int { return strings.Compare(a.Path, b.Path) })
+	return p
+}
+
+func (p *progress) progressed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.marked > 0
 }
 
 func (p *progress) SetTotal(items int, bytes int64) {
@@ -437,8 +479,29 @@ func (p *progress) MarkDone(ctx context.Context, key string) error {
 	}
 	p.mu.Lock()
 	p.done[key] = true
+	p.marked++
 	p.mu.Unlock()
 	return nil
+}
+
+// Skip gives up on one piece for good (why: "gone" or "damaged"): it is
+// marked done under key and listed with the job, which carries on.
+func (p *progress) Skip(ctx context.Context, key, path, why string) error {
+	if err := p.st.AddJobDone(context.WithoutCancel(ctx), p.jobID, skipPrefix+why+":"+path); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.skipped = append(p.skipped, Skipped{Path: path, Why: why})
+	p.mu.Unlock()
+	return p.MarkDone(ctx, key)
+}
+
+// Skipped is a piece a job gave up on.
+type Skipped struct {
+	Path string `json:"path"`
+	// Why: "gone" (deleted or moved before its turn) or "damaged" (it
+	// can't be read).
+	Why string `json:"why"`
 }
 
 // Progress is a snapshot of how far a job got.
@@ -452,13 +515,17 @@ type Progress struct {
 	// of it is done.
 	CurrentBytes int64 `json:"currentBytes,omitempty"`
 	CurrentDone  int64 `json:"currentDone,omitempty"`
+	// Skipped lists the first pieces given up on; SkippedCount counts all.
+	Skipped      []Skipped `json:"skipped,omitempty"`
+	SkippedCount int       `json:"skippedCount,omitempty"`
 }
 
 func (p *progress) snapshot() Progress {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return Progress{Items: p.items, ItemsDone: p.itemsDone, Bytes: p.bytes, BytesDone: p.bytesDone, Current: p.current,
-		CurrentBytes: p.curSize, CurrentDone: min(p.curDone, p.curSize)}
+		CurrentBytes: p.curSize, CurrentDone: min(p.curDone, p.curSize),
+		Skipped: slices.Clone(p.skipped[:min(len(p.skipped), maxSkippedShown)]), SkippedCount: len(p.skipped)}
 }
 
 func (p *progress) json() string {

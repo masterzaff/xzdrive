@@ -1050,6 +1050,15 @@ export interface components {
             encryptDefault: boolean;
             available: boolean;
             error?: string;
+            /** @description The drive's space in bytes, when the provider reports it (the account quota for Google Drive, the disk for a local folder). Cached for 10 minutes; a field is missing when unknown, e.g. total for an unlimited account. */
+            usage?: {
+                /** Format: int64 */
+                total?: number;
+                /** Format: int64 */
+                used?: number;
+                /** Format: int64 */
+                free?: number;
+            };
         };
         CreateMount: {
             name: string;

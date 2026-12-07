@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"xzdrive/internal/backend"
@@ -29,6 +30,8 @@ type mountJSON struct {
 	EncryptDefault bool   `json:"encryptDefault"`
 	Available      bool   `json:"available"`
 	Error          string `json:"error,omitempty"`
+	// Usage is the drive's space, when the provider reports it.
+	Usage *usageJSON `json:"usage,omitempty"`
 }
 
 func toMountJSON(m *vfs.Mount) mountJSON {
@@ -49,10 +52,18 @@ func (s *Server) findMount(name string) (*vfs.Mount, error) {
 }
 
 func (s *Server) listMounts(w http.ResponseWriter, r *http.Request) {
-	out := []mountJSON{}
-	for _, m := range s.vfs.Mounts() {
-		out = append(out, toMountJSON(m))
+	ms := s.vfs.Mounts()
+	out := make([]mountJSON, len(ms))
+	var wg sync.WaitGroup
+	for i, m := range ms {
+		out[i] = toMountJSON(m)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out[i].Usage = toUsageJSON(s.usage.get(r.Context(), m, usageWait))
+		}()
 	}
+	wg.Wait()
 	writeJSON(w, http.StatusOK, out)
 }
 

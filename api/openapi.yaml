@@ -1294,6 +1294,17 @@ components:
         encryptDefault: { type: boolean }
         available: { type: boolean }
         error: { type: string }
+        usage:
+          type: object
+          description: >-
+            The drive's space in bytes, when the provider reports it (the
+            account quota for Google Drive, the disk for a local folder).
+            Cached for 10 minutes; a field is missing when unknown, e.g. total
+            for an unlimited account.
+          properties:
+            total: { type: integer, format: int64 }
+            used: { type: integer, format: int64 }
+            free: { type: integer, format: int64 }
     CreateMount:
       type: object
       required: [name, type]

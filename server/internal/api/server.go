@@ -81,6 +81,7 @@ type Server struct {
 	backups    *backup.Service
 	backupMu   sync.Mutex // one backup queued at a time
 	zips       zipRequests
+	usage      usageCache
 
 	connects connects
 	thumbSem chan struct{}

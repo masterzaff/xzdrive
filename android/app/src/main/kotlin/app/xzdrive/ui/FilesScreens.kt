@@ -48,6 +48,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -140,10 +141,10 @@ private fun mountMeta(m: Mount): String {
         "webdav" -> "WebDAV"
         else -> m.type
     }
+    val free = m.usage?.free?.let { f -> m.usage.total?.let { "${formatSize(f)} free of ${formatSize(it)}" } ?: "${formatSize(f)} free" }
     return when {
         !m.available -> "$type · unavailable" + (m.error?.let { ": $it" } ?: "")
-        m.encryptDefault -> "$type · encrypts new files"
-        else -> type
+        else -> listOfNotNull(type, free, if (m.encryptDefault) "encrypts new files" else null).joinToString(" · ")
     }
 }
 
@@ -216,6 +217,14 @@ fun HomeScreen(nav: NavHostController) {
                                     color = if (m.available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 )
+                                m.usage?.fraction?.takeIf { m.available }?.let { f ->
+                                    LinearProgressIndicator(
+                                        progress = { f },
+                                        modifier = Modifier.padding(top = 6.dp).fillMaxWidth().height(4.dp),
+                                        color = if (f > 0.95f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        drawStopIndicator = {},
+                                    )
+                                }
                             }
                             Box {
                                 IconButton(onClick = { menuFor = m.name }) { Icon(Icons.Outlined.MoreVert, "More") }

@@ -1,6 +1,9 @@
 package app.xzdrive.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.outlined.OfflinePin
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.outlined.Add
@@ -176,11 +179,13 @@ fun HomeScreen(nav: NavHostController) {
         }) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AssistChip(onClick = { nav.navigate(Routes.FAVORITES) }, label = { Text("Favorites") },
                             leadingIcon = { Icon(Icons.Outlined.StarBorder, null, Modifier.size(16.dp)) })
                         AssistChip(onClick = { nav.navigate(Routes.RECENT) }, label = { Text("Recent") },
                             leadingIcon = { Icon(Icons.Outlined.History, null, Modifier.size(16.dp)) })
+                        AssistChip(onClick = { nav.navigate(Routes.OFFLINE) }, label = { Text("Offline") },
+                            leadingIcon = { Icon(Icons.Outlined.OfflinePin, null, Modifier.size(16.dp)) })
                         AssistChip(onClick = { nav.navigate(Routes.TRASH) }, label = { Text("Trash") },
                             leadingIcon = { Icon(Icons.Outlined.Delete, null, Modifier.size(16.dp)) })
                     }

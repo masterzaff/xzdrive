@@ -45,6 +45,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.material.icons.outlined.Backup
 import app.xzdrive.backups
+import app.xzdrive.offline
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -330,12 +331,15 @@ fun SettingsScreen(nav: NavHostController) {
             item {
                 SettingRow(Icons.AutoMirrored.Outlined.Logout, "Sign out", tint = MaterialTheme.colorScheme.error, onClick = {
                     ListCache.map.clear()
-                    scope.launch { app.api.signOut() }
+                    scope.launch {
+                        ctx.offline.clearAll()
+                        app.api.signOut()
+                    }
                 })
             }
             item {
                 Text(
-                    "Offline files and the Files-app integration come in the next versions.",
+                    "Showing xzdrive in other apps' file pickers comes in a next version.",
                     Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

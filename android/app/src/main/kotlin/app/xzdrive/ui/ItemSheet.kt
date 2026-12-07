@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.OfflinePin
+import androidx.compose.runtime.collectAsState
+import app.xzdrive.offline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
@@ -113,6 +117,12 @@ fun FetchDialog(e: Entry, how: Hand, onDone: () -> Unit) {
     var job by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(e.path) {
+        // Kept on the phone: hand that over directly.
+        ctx.offline.copyOf(e.path)?.let { f ->
+            handOff(ctx, f, e.name, how)
+            onDone()
+            return@LaunchedEffect
+        }
         job = scope.launch {
             val dest = sharedCopy(ctx, e.name)
             app.guard {
@@ -166,6 +176,8 @@ fun ItemSheet(e: Entry, nav: NavHostController, onDismiss: () -> Unit, onChanged
     var trashing by remember { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(true) }
 
+    val offline = ctx.offline
+    val pinned = offline.state.collectAsState().value.pins.any { it.path == e.path }
     LaunchedEffect(e.path) {
         favorite = runCatching { app.api.favorites().any { it.path == e.path } }.getOrNull()
     }
@@ -206,6 +218,13 @@ fun ItemSheet(e: Entry, nav: NavHostController, onDismiss: () -> Unit, onChanged
                     true -> SheetRow(Icons.Outlined.Star, "Remove from favorites") { act("Removed from favorites") { app.api.removeFavorite(e.path) } }
                     false -> SheetRow(Icons.Outlined.StarBorder, "Add to favorites") { act("Added to favorites") { app.api.addFavorite(e.path) } }
                     null -> {}
+                }
+                if (pinned) {
+                    SheetRow(Icons.Outlined.OfflinePin, "Remove offline copy") { act("Removed from this phone") { offline.unpin(e.path) } }
+                } else {
+                    SheetRow(Icons.Outlined.DownloadForOffline, "Make available offline") {
+                        act(if (offline.state.value.settings.wifiOnly) "Kept offline. It downloads on Wi-Fi." else "Kept offline. Downloading…") { offline.pin(e) }
+                    }
                 }
                 if (e.isDir) {
                     SheetRow(Icons.Outlined.Lock, "Encrypt everything in it") {

@@ -243,9 +243,10 @@ func (r *Rclone) Put(ctx context.Context, p string, rd io.Reader, size int64, mo
 		}
 	}
 	info := object.NewStaticObjectInfo(p, modTime, size, true, nil, r.f)
-	o, err := r.f.Put(ctx, rd, info)
+	src := &readErrs{r: rd}
+	o, err := r.f.Put(ctx, src, info)
 	if err != nil {
-		return Entry{}, mapErr(err)
+		return Entry{}, src.or(mapErr(err))
 	}
 	if o.Size() != size && size >= 0 {
 		return Entry{}, fmt.Errorf("backend: short upload of %s: stored %d of %d bytes", p, o.Size(), size)
@@ -265,8 +266,9 @@ func (r *Rclone) Replace(ctx context.Context, p string, rd io.Reader, size int64
 	move := r.f.Features().Move
 	if replaceByUpdate[r.typ] || move == nil {
 		info := object.NewStaticObjectInfo(p, modTime, size, true, nil, r.f)
-		if err := o.Update(ctx, rd, info); err != nil {
-			return Entry{}, mapErr(err)
+		src := &readErrs{r: rd}
+		if err := o.Update(ctx, src, info); err != nil {
+			return Entry{}, src.or(mapErr(err))
 		}
 		return r.objEntry(ctx, o), nil
 	}
@@ -390,4 +392,29 @@ func (r *Rclone) Watch(ctx context.Context, every time.Duration, fn func(p strin
 		close(interval) // stops rclone's poller
 	}()
 	return true
+}
+
+// readErrs remembers why reading the data to upload failed. Providers'
+// clients wrap such an error into their own (often as plain text), which
+// would make a damaged or undecryptable file look like a network problem
+// and be retried for ever; the reader's own error is the real cause.
+type readErrs struct {
+	r   io.Reader
+	err error
+}
+
+func (e *readErrs) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && err != io.EOF && e.err == nil {
+		e.err = err
+	}
+	return n, err
+}
+
+// or returns the read error if there was one, else the upload's error.
+func (e *readErrs) or(upload error) error {
+	if e.err != nil && !errors.Is(e.err, context.Canceled) {
+		return fmt.Errorf("%w (upload: %v)", e.err, upload)
+	}
+	return upload
 }

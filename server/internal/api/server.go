@@ -390,6 +390,9 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		if errors.Is(err, xzcrypt.ErrCorrupt) {
 			msg = "the stored file is corrupt or was modified outside xzdrive"
 		}
+		if errors.Is(err, xzcrypt.ErrUnknownKEK) {
+			msg = "this file was encrypted with a key this server doesn't have (probably by another xzdrive setup), so it can't be read here"
+		}
 	}
 	writeErr(w, status, code, msg)
 }

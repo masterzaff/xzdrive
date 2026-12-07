@@ -29,3 +29,32 @@ export function thumbUrl(e: { path: string; version?: string }, size: number) {
   const q = new URLSearchParams({ path: e.path, size: String(size), v: e.version ?? '' })
   return `${API_URL}/v1/fs/thumb?${q}`
 }
+
+/**
+ * Why a file's link doesn't load (a damaged file, or one encrypted with a key
+ * this server doesn't have): the server's message, or null when it loads fine
+ * and the browser just can't show it.
+ */
+export async function whyUnviewable(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, { headers: { Range: 'bytes=0-0' } })
+    if (res.ok) {
+      void res.body?.cancel()
+      return null
+    }
+    return await serverMessage(res)
+  } catch {
+    return 'Can’t reach the xzdrive server.'
+  }
+}
+
+/** The message in an error response, capitalised, or a plain fallback. */
+export async function serverMessage(res: Response): Promise<string> {
+  const body: unknown = await res.json().catch(() => null)
+  const msg =
+    body && typeof body === 'object' && 'message' in body && typeof body.message === 'string' && body.message
+      ? body.message
+      : `The server answered ${res.status}`
+  return msg.charAt(0).toUpperCase() + msg.slice(1)
+}
+

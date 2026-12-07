@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Download, ExternalLink, FileQuestion, Lock, Music, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FileQuestion, FileWarning, ImageOff, Lock, Music, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, errorMessage, unwrap } from '../api/client'
@@ -7,7 +7,7 @@ import { openFile } from '../lib/actions'
 import type { PreviewItem } from '../lib/dialogs'
 import { formatDate, formatSize } from '../lib/format'
 import { useStatus } from '../lib/hooks'
-import { previewKind, TEXT_LIMIT, thumbUrl } from '../lib/preview'
+import { previewKind, serverMessage, TEXT_LIMIT, thumbUrl, whyUnviewable } from '../lib/preview'
 import { Spinner } from '../lib/ui'
 
 // Signed links last hours; reuse one per file while the viewer is open.
@@ -133,6 +133,21 @@ export function PreviewDialog({ items, index, onClose }: { items: PreviewItem[];
 function Body({ item, kind, url }: { item: PreviewItem; kind: ReturnType<typeof previewKind>; url: string }) {
   const [failed, setFailed] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  // When it doesn't load, ask the server why (a damaged file, a key it doesn't
+  // have…). A PDF frame would show the error as raw text, so it's asked first.
+  const why = useQuery({
+    queryKey: ['why', url],
+    queryFn: () => whyUnviewable(url),
+    enabled: failed || kind === 'pdf',
+    staleTime: Infinity,
+  })
+  const broken = (msg: string) => (
+    <Notice
+      icon={kind === 'image' ? <ImageOff /> : <FileWarning />}
+      title={kind === 'image' ? 'Couldn’t show this image' : kind === 'video' || kind === 'audio' ? 'Couldn’t play this file' : 'Couldn’t open this file'}
+      text={msg}
+    />
+  )
   const fallback = (
     <Notice
       icon={<FileQuestion />}
@@ -141,7 +156,8 @@ function Body({ item, kind, url }: { item: PreviewItem; kind: ReturnType<typeof 
       action={<LightButton onClick={() => void openFile(item.path, true)}>Download</LightButton>}
     />
   )
-  if (failed) return fallback
+  if (why.data) return broken(why.data)
+  if (failed) return why.isPending ? <Spinner className="size-7 text-white/70" /> : fallback
   switch (kind) {
     case 'image':
       return (
@@ -172,6 +188,7 @@ function Body({ item, kind, url }: { item: PreviewItem; kind: ReturnType<typeof 
         </div>
       )
     case 'pdf':
+      if (why.isPending) return <Spinner className="size-7 text-white/70" />
       return <iframe src={url} title={item.name} className="size-full max-w-5xl rounded-md bg-white" />
     case 'text':
       return <TextBody item={item} url={url} />
@@ -185,7 +202,7 @@ function TextBody({ item, url }: { item: PreviewItem; url: string }) {
     queryKey: ['previewText', item.path, item.version ?? ''],
     queryFn: async () => {
       const res = await fetch(url, { headers: { Range: `bytes=0-${TEXT_LIMIT - 1}` } })
-      if (!res.ok) throw new Error(`The server answered ${res.status}`)
+      if (!res.ok) throw new Error(await serverMessage(res))
       const buf = new Uint8Array(await res.arrayBuffer())
       if (buf.subarray(0, 8000).includes(0)) return null // binary
       return new TextDecoder().decode(buf)

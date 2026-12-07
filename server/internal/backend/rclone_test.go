@@ -224,3 +224,67 @@ func TestWithDefaults(t *testing.T) {
 		t.Fatalf("chunk_size=%q scope=%q skip_gdocs=%q", m["chunk_size"], m["scope"], m["skip_gdocs"])
 	}
 }
+
+// failingReader hands out some bytes, then fails the way a decrypting reader
+// does on a file it can't open.
+type failingReader struct {
+	left int
+	err  error
+}
+
+func (f *failingReader) Read(p []byte) (int, error) {
+	if f.left == 0 {
+		return 0, f.err
+	}
+	n := min(len(p), f.left)
+	for i := range p[:n] {
+		p[i] = 'x'
+	}
+	f.left -= n
+	return n, nil
+}
+
+// A failure reading the source must come back as itself, not as the
+// provider's upload error, so callers can tell a bad file from a bad network.
+func TestPutKeepsReadError(t *testing.T) {
+	b := newWebDAV(t)
+	ctx := context.Background()
+	cause := errors.New("source can't be read")
+	_, err := b.Put(ctx, "a.bin", &failingReader{left: 1000, err: cause}, 5000, time.Now())
+	if !errors.Is(err, cause) {
+		t.Fatalf("Put error = %v, want the read error", err)
+	}
+	if _, err := b.Put(ctx, "b.bin", strings.NewReader("ok"), 2, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.Replace(ctx, "b.bin", &failingReader{left: 1, err: cause}, 10, time.Now(), mustVersion(t, b, "b.bin"))
+	if !errors.Is(err, cause) {
+		t.Fatalf("Replace error = %v, want the read error", err)
+	}
+}
+
+func mustVersion(t *testing.T, b *Rclone, p string) string {
+	t.Helper()
+	e, err := b.Stat(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.Version
+}
+
+// Google's client turns a read error into plain text ("googleapi: Copy
+// failed: …"); the read error must still be what comes back.
+func TestReadErrsOverFlattenedError(t *testing.T) {
+	cause := errors.New("xzcrypt: file was encrypted with an unknown KEK")
+	src := &readErrs{r: &failingReader{left: 3, err: cause}}
+	_, err := io.ReadAll(src)
+	flat := errors.New("googleapi: Copy failed: " + err.Error()) // no %w, like the real client
+	if got := src.or(flat); !errors.Is(got, cause) {
+		t.Fatalf("got %v", got)
+	}
+	clean := &readErrs{r: strings.NewReader("fine")}
+	io.ReadAll(clean)
+	if got := clean.or(flat); got != flat {
+		t.Fatalf("no read error: got %v", got)
+	}
+}

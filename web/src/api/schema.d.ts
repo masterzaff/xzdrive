@@ -1025,6 +1025,8 @@ export interface components {
             autoUnlock: boolean;
             authenticated?: boolean;
             version: string;
+            /** @description Where the web app is (the first allowed origin, else the API's public URL), for apps that link to it. Missing when unknown. */
+            webUrl?: string;
         };
         SetupRequest: {
             /** @description From the server log on first start. */

@@ -314,7 +314,9 @@ fun SettingsScreen(nav: NavHostController) {
             }
             item {
                 SettingRow(Icons.AutoMirrored.Outlined.OpenInNew, "Drives, backups and app passwords", "Open the web app", onClick = {
-                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.api.serverText))) }
+                    // The web app often lives on its own host (drive.… next to the API's xzd-api.…).
+                    val web = st?.webUrl?.takeIf { it.isNotBlank() } ?: app.api.serverText
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(web))) }
                 })
             }
             item { SectionLabel("This phone") }

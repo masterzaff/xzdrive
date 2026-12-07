@@ -1270,6 +1270,11 @@ components:
         autoUnlock: { type: boolean }
         authenticated: { type: boolean }
         version: { type: string }
+        webUrl:
+          type: string
+          description: >-
+            Where the web app is (the first allowed origin, else the API's
+            public URL), for apps that link to it. Missing when unknown.
     SetupRequest:
       type: object
       required: [setupToken, password, passphrase]

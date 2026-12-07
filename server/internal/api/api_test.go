@@ -1662,3 +1662,20 @@ func TestUsageCacheSlowProvider(t *testing.T) {
 		t.Fatalf("About called %d times, want 1", n)
 	}
 }
+
+func TestWebURL(t *testing.T) {
+	for _, c := range []struct {
+		origins []string
+		public  string
+		want    string
+	}{
+		{[]string{"https://drive.example.com", "http://localhost:5173"}, "https://api.example.com", "https://drive.example.com"},
+		{nil, "https://drive.example.com", "https://drive.example.com"}, // web app on the API's origin
+		{nil, "", ""},
+	} {
+		s := &Server{cfg: Config{AllowedOrigins: c.origins, PublicURL: c.public}}
+		if got := s.webURL(); got != c.want {
+			t.Errorf("webURL(%v, %q) = %q, want %q", c.origins, c.public, got, c.want)
+		}
+	}
+}

@@ -13,6 +13,8 @@ data class Status(
     val autoUnlock: Boolean = false,
     val authenticated: Boolean = false,
     val version: String = "",
+    /** Where the web app is; older servers don't say. */
+    val webUrl: String? = null,
 ) {
     val locked get() = encryption == "locked"
 }

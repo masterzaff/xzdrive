@@ -140,10 +140,24 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"setUp": setUp, "encryption": state, "autoUnlock": auto,
 		"authenticated": authed, "version": s.cfg.Version,
-	})
+	}
+	if u := s.webURL(); u != "" {
+		out["webUrl"] = u
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// webURL is where the web app is, for apps that link to it: the first
+// allowed origin (a web app on its own host), else the API's public URL
+// (the web app served from the same origin). Empty when neither is set.
+func (s *Server) webURL() string {
+	if len(s.cfg.AllowedOrigins) > 0 {
+		return s.cfg.AllowedOrigins[0]
+	}
+	return s.cfg.PublicURL
 }
 
 // limited runs fn unless the client has too many recent failures, and

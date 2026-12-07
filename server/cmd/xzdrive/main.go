@@ -4,8 +4,9 @@
 //
 //	XZD_ADDR               listen address (default ":8080")
 //	XZD_DATA_DIR           database and upload staging (default "./data")
-//	XZD_KEY_DIR            server.key and kek.key (default "$XZD_DATA_DIR/keys");
-//	                       keep it out of backups that leave the machine
+//	XZD_KEY_DIR            server.key and kek.key (default "$XZD_DATA_DIR/keys"), e.g.
+//	                       "~/secrets/xzdrive"; keep it out of plain copies of the data
+//	                       folder (xzdrive's own backups encrypt server.key)
 //	XZD_STAGING_DIR        partial uploads (default "$XZD_DATA_DIR/staging")
 //	XZD_PUBLIC_URL         external API base URL, e.g. "https://api.example.com"
 //	XZD_ALLOWED_ORIGINS    comma-separated web app origins
@@ -15,6 +16,13 @@
 //	XZD_CHUNK_MAX          max upload chunk in bytes (default 32 MiB)
 //	XZD_CACHE_DIR          cached file contents from remote drives (default "$XZD_DATA_DIR/cache")
 //	XZD_CACHE_SIZE         content cache limit, e.g. "20GiB" or "500MiB"; "0" turns it off (default 10GiB)
+//	XZD_BACKUP_DIR         backups kept on the server (default "$XZD_DATA_DIR/backups")
+//
+// To restore a backup, stop the server and run
+//
+//	xzdrive restore [-force] [-kit FILE] BACKUP
+//
+// with the same XZD_DATA_DIR and XZD_KEY_DIR.
 package main
 
 import (
@@ -52,6 +60,13 @@ const searchReindex = 6 * time.Hour
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		if err := restore(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "xzdrive restore:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(log); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
@@ -82,6 +97,7 @@ func run(log *slog.Logger) error {
 		TrustedIPHeader: os.Getenv("XZD_TRUSTED_IP_HEADER"),
 		Argon:           xzcrypt.DefaultArgon2,
 		Version:         version,
+		BackupDir:       env("XZD_BACKUP_DIR", filepath.Join(dataDir, "backups")),
 		Logger:          log,
 	}
 	for _, o := range strings.Split(os.Getenv("XZD_ALLOWED_ORIGINS"), ",") {

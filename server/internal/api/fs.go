@@ -370,7 +370,7 @@ type linkClaims struct {
 
 func (s *Server) signLink(c linkClaims) string {
 	payload, _ := json.Marshal(c)
-	mac := hmac.New(sha256.New, s.linkKey)
+	mac := hmac.New(sha256.New, s.keys.MACKey("download links"))
 	mac.Write(payload)
 	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
@@ -386,7 +386,7 @@ func (s *Server) verifyLink(tok string) (linkClaims, bool) {
 	if err1 != nil || err2 != nil {
 		return c, false
 	}
-	mac := hmac.New(sha256.New, s.linkKey)
+	mac := hmac.New(sha256.New, s.keys.MACKey("download links"))
 	mac.Write(payload)
 	if !hmac.Equal(sig, mac.Sum(nil)) {
 		return c, false

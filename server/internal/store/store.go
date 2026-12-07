@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -398,4 +399,155 @@ func (s *Store) DeleteAllSessions(ctx context.Context) error {
 func (s *Store) PruneSessions(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, time.Now().Unix())
 	return err
+}
+
+// Snapshot writes a consistent copy of the database to dst (which must not
+// exist), without the tables that are rebuilt on their own (search index,
+// file info cache, sessions, jobs) and without meta keys starting with any
+// of dropMeta.
+func (s *Store) Snapshot(ctx context.Context, dst string, dropMeta ...string) error {
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, dst); err != nil {
+		return fmt.Errorf("store: snapshot: %w", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+dst+"?_pragma=foreign_keys(0)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	stmts := []string{
+		`DELETE FROM names`, `DELETE FROM file_cache`, `DELETE FROM sessions`,
+		`DELETE FROM job_done`, `DELETE FROM jobs`,
+	}
+	for _, st := range stmts {
+		if _, err := db.ExecContext(ctx, st); err != nil {
+			return fmt.Errorf("store: snapshot: %w", err)
+		}
+	}
+	for _, p := range dropMeta {
+		if _, err := db.ExecContext(ctx, `DELETE FROM meta WHERE substr(key, 1, length(?)) = ?`, p, p); err != nil {
+			return fmt.Errorf("store: snapshot: %w", err)
+		}
+	}
+	_, err = db.ExecContext(ctx, `VACUUM`)
+	return err
+}
+
+// IntegrityCheck runs SQLite's integrity check on the database at path.
+func IntegrityCheck(ctx context.Context, path string) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var res string
+	if err := db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&res); err != nil {
+		return err
+	}
+	if res != "ok" {
+		return fmt.Errorf("store: integrity check: %s", res)
+	}
+	return nil
+}
+
+// rebuilt are tables that Snapshot leaves empty and Import leaves alone.
+var rebuilt = map[string]bool{"names": true, "file_cache": true, "sessions": true, "jobs": true, "job_done": true}
+
+// Import replaces this database's contents with the database at path (a
+// restored backup), table by table, in one transaction. Columns are matched
+// by name, so a backup from an older version (fewer columns) imports with
+// defaults for the new ones. Rebuilt tables (search index, caches,
+// sessions, jobs) are left as they are.
+func (s *Store) Import(ctx context.Context, path string) (err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	// Rows are copied parents-last in no particular order, so check foreign
+	// keys only at the end. (The pragma can't change inside a transaction.)
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA foreign_keys = ON`)
+	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS src`, "file:"+path+"?mode=ro"); err != nil {
+		return fmt.Errorf("store: import: %w", err)
+	}
+	defer conn.ExecContext(context.WithoutCancel(ctx), `DETACH DATABASE src`)
+
+	cols := func(schema, table string) (map[string]bool, error) {
+		rows, err := conn.QueryContext(ctx, `SELECT name FROM pragma_table_info(?, ?)`, table, schema)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				return nil, err
+			}
+			out[n] = true
+		}
+		return out, rows.Err()
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
+	if err != nil {
+		return err
+	}
+	var tables []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		if !rebuilt[n] {
+			tables = append(tables, n)
+		}
+	}
+	rows.Close()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	for _, t := range tables {
+		mine, err := cols("main", t)
+		if err != nil {
+			return err
+		}
+		theirs, err := cols("src", t)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM main."`+t+`"`); err != nil {
+			return fmt.Errorf("store: import %s: %w", t, err)
+		}
+		var shared []string
+		for c := range theirs {
+			if mine[c] {
+				shared = append(shared, `"`+c+`"`)
+			}
+		}
+		if len(shared) == 0 {
+			continue // a table the backup doesn't have
+		}
+		list := strings.Join(shared, ", ")
+		if _, err := tx.ExecContext(ctx, `INSERT INTO main."`+t+`" (`+list+`) SELECT `+list+` FROM src."`+t+`"`); err != nil {
+			return fmt.Errorf("store: import %s: %w", t, err)
+		}
+	}
+	var bad int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_foreign_key_check`).Scan(&bad); err != nil {
+		return err
+	}
+	if bad > 0 {
+		return fmt.Errorf("store: import: %d rows point at missing rows", bad)
+	}
+	return tx.Commit()
 }

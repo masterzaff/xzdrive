@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Folder, HardDrive } from 'lucide-react'
+import { ChevronRight, Folder, FolderPlus, HardDrive } from 'lucide-react'
 import { Dialog, RadioGroup } from 'radix-ui'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { api, errorMessage, unwrap, type Entry } from '../api/client'
-import { baseName, parentOf } from '../lib/actions'
+import { baseName, parentOf, useMkdir } from '../lib/actions'
 import type { Choice, DuplicateGroup } from '../lib/dialogs'
 import { crumbs } from '../lib/format'
 import { useList } from '../lib/hooks'
@@ -107,10 +107,8 @@ export function ConflictDialog({ title, names, choices, confirmLabel, onChoose, 
 /** Browse to a folder and move (or copy) the items there. */
 export function MoveToDialog({ paths, copy, onClose }: { paths: string[]; copy?: boolean; onClose: () => void }) {
   const [dir, setDir] = useState(parentOf(paths[0] ?? '/'))
-  const list = useList(dir)
   const transfer = useTransfer()
   const verb = copy ? 'Copy' : 'Move'
-  const folders = (list.data ?? []).filter((e) => e.isDir).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   const moving = (p: string) => paths.some((m) => isWithin(p, m))
   // Copying into the same folder is fine (it makes "name (1)" copies).
   const here = dir === '/' || moving(dir) || (!copy && paths.every((p) => parentOf(p) === dir))
@@ -135,14 +133,38 @@ export function MoveToDialog({ paths, copy, onClose }: { paths: string[]; copy?:
         </>
       }
     >
+      <FolderBrowser dir={dir} onDir={setDir} disabled={moving} />
+    </Shell>
+  )
+}
+
+/** Breadcrumbs and subfolders of dir, for picking a folder. */
+function FolderBrowser({ dir, onDir, disabled }: { dir: string; onDir: (d: string) => void; disabled?: (p: string) => boolean }) {
+  const list = useList(dir)
+  const folders = (list.data ?? []).filter((e) => e.isDir).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+  const mkdir = useMkdir()
+  const [naming, setNaming] = useState<{ dir: string; name: string } | null>(null)
+  const name = naming?.dir === dir ? naming.name.trim() : ''
+  const create = () => {
+    if (!name || name.includes('/')) return
+    const p = joinPath(dir, name)
+    mkdir.mutate(p, {
+      onSuccess: () => {
+        setNaming(null)
+        onDir(p)
+      },
+    })
+  }
+  return (
+    <>
       <nav aria-label="Folder path" className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted">
-        <button className="hover:text-fg" onClick={() => setDir('/')}>
+        <button className="hover:text-fg" onClick={() => onDir('/')}>
           All drives
         </button>
         {crumbs(dir).map((c) => (
           <span key={c.path} className="flex items-center gap-1">
             <ChevronRight className="size-3.5" aria-hidden />
-            <button className={`hover:text-fg ${c.path === dir ? 'text-fg' : ''}`} onClick={() => setDir(c.path)}>
+            <button className={`hover:text-fg ${c.path === dir ? 'text-fg' : ''}`} onClick={() => onDir(c.path)}>
               {c.name}
             </button>
           </span>
@@ -159,8 +181,8 @@ export function MoveToDialog({ paths, copy, onClose }: { paths: string[]; copy?:
         {folders.map((f) => (
           <li key={f.path}>
             <button
-              disabled={moving(f.path)}
-              onClick={() => setDir(f.path)}
+              disabled={disabled?.(f.path)}
+              onClick={() => onDir(f.path)}
               className="flex h-9 w-full items-center gap-2 rounded px-2 text-left hover:bg-hover disabled:opacity-40"
             >
               {dir === '/' ? <HardDrive className="size-4 text-muted" aria-hidden /> : <Folder className="size-4 text-muted" aria-hidden />}
@@ -170,6 +192,72 @@ export function MoveToDialog({ paths, copy, onClose }: { paths: string[]; copy?:
           </li>
         ))}
       </ul>
+      {dir !== '/' &&
+        (naming?.dir === dir ? (
+          <form
+            className="mt-2 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              create()
+            }}
+          >
+            <input
+              autoFocus
+              aria-label="New folder name"
+              placeholder="Folder name"
+              value={naming.name}
+              onChange={(e) => setNaming({ dir, name: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  setNaming(null)
+                }
+              }}
+              className="h-9 min-w-0 flex-1 rounded-md border border-line bg-surface px-3 text-sm outline-none focus:border-muted focus:ring-2 focus:ring-line"
+            />
+            <Button type="button" variant="ghost" onClick={() => setNaming(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!name || name.includes('/') || mkdir.isPending}>
+              {mkdir.isPending && <Spinner />}
+              Create
+            </Button>
+          </form>
+        ) : (
+          <Button variant="ghost" className="mt-2 -ml-1 text-muted" onClick={() => setNaming({ dir, name: '' })}>
+            <FolderPlus className="size-4" aria-hidden />
+            New folder
+          </Button>
+        ))}
+    </>
+  )
+}
+
+/** Browse to a folder and choose it. */
+export function PickFolderDialog({ title, action, onPick, onClose }: { title: string; action: string; onPick: (dir: string) => void; onClose: () => void }) {
+  const [dir, setDir] = useState('/')
+  return (
+    <Shell
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            disabled={dir === '/'}
+            onClick={() => {
+              onClose()
+              onPick(dir)
+            }}
+          >
+            {action}
+          </Button>
+        </>
+      }
+    >
+      <FolderBrowser dir={dir} onDir={setDir} />
     </Shell>
   )
 }

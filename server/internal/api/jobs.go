@@ -41,6 +41,9 @@ func (s *Server) startJobs(ctx context.Context) error {
 		}
 		return s.vfs.ConvertMany(ctx, p.Paths, p.Encrypt, p.SetPolicy, r)
 	})
+	if err := s.startBackups(ctx); err != nil { // registers its job kind
+		return err
+	}
 	return s.jobs.Start(ctx)
 }
 

@@ -1,12 +1,21 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { api, unwrap } from '../api/client'
+import { toast } from 'sonner'
+import { api, API_URL, unwrap } from '../api/client'
+import { formatDate } from '../lib/format'
 import { useInvalidateStatus } from '../lib/hooks'
+import { saveKitFile } from '../lib/kit'
 import { Button, Card, ErrorText, Field } from '../lib/ui'
 
 const MIN_LEN = 12
 
 export function SetupPage({ onKit }: { onKit: (kit: string) => void }) {
+  const [fromBackup, setFromBackup] = useState(false)
+  if (fromBackup) return <RestoreBackupPage onBack={() => setFromBackup(false)} />
+  return <NewSetup onKit={onKit} onFromBackup={() => setFromBackup(true)} />
+}
+
+function NewSetup({ onKit, onFromBackup }: { onKit: (kit: string) => void; onFromBackup: () => void }) {
   const [restore, setRestore] = useState(false)
   const [form, setForm] = useState({
     setupToken: '',
@@ -123,6 +132,132 @@ export function SetupPage({ onKit }: { onKit: (kit: string) => void }) {
         <Button type="submit" disabled={!!problem || setup.isPending} className="w-full">
           {setup.isPending ? 'Setting up…' : 'Set up'}
         </Button>
+        <p className="text-center text-sm text-muted">
+          Moving from another server?{' '}
+          <button type="button" onClick={onFromBackup} className="font-medium text-fg underline-offset-2 hover:underline">
+            Restore from a backup
+          </button>
+        </p>
+      </form>
+    </Card>
+  )
+}
+
+/** Set up from an xzdrive backup file: drives, settings and login come back. */
+function RestoreBackupPage({ onBack }: { onBack: () => void }) {
+  const invalidate = useInvalidateStatus()
+  const [file, setFile] = useState<File | null>(null)
+  const [form, setForm] = useState({ setupToken: '', passphrase: '', recoveryKit: '', autoUnlock: true })
+  const [changed, setChanged] = useState(false)
+
+  const restore = useMutation({
+    mutationFn: async () => {
+      const fd = new FormData()
+      fd.set('setupToken', form.setupToken.trim())
+      fd.set('passphrase', form.passphrase)
+      if (changed && form.recoveryKit.trim()) fd.set('recoveryKit', form.recoveryKit)
+      fd.set('autoUnlock', String(form.autoUnlock))
+      fd.set('file', file!)
+      const res = await fetch(`${API_URL}/v1/setup/restore`, { method: 'POST', body: fd, credentials: 'include' })
+      const body = await res.json().catch(() => null)
+      if (!res.ok) throw body ?? new Error(`The server answered ${res.status}`)
+      return body as { createdAt: string; mounts: number }
+    },
+    onSuccess: (r) => {
+      toast.success(`Restored the backup from ${formatDate(r.createdAt)}`, {
+        description: `${r.mounts} ${r.mounts === 1 ? 'drive' : 'drives'} reconnected. Search is rebuilding.`,
+      })
+      void invalidate()
+    },
+  })
+
+  const problem = !file
+    ? 'Choose a backup file.'
+    : !form.passphrase
+      ? 'Enter the encryption passphrase.'
+      : changed && !form.recoveryKit.trim()
+        ? 'Paste your current recovery kit.'
+        : null
+
+  return (
+    <Card title="Restore from a backup">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!problem) restore.mutate()
+        }}
+        className="space-y-4"
+      >
+        <p className="text-sm text-muted">
+          Brings back your drives, folder settings, favorites, trash, app passwords and login password. Files stay where they are on
+          the drives.
+        </p>
+        <Field
+          label="Setup token"
+          hint="Printed in the server log on first start."
+          value={form.setupToken}
+          onChange={(e) => setForm({ ...form, setupToken: e.target.value })}
+          autoComplete="off"
+          required
+        />
+        <label className="block text-sm">
+          <span className="mb-1 block font-medium">Backup file</span>
+          <input
+            type="file"
+            accept=".xzd"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-sm file:mr-3 file:h-9 file:rounded-md file:border file:border-line file:bg-surface file:px-3 file:text-sm file:font-medium hover:file:bg-hover"
+          />
+          <span className="mt-1 block text-xs text-muted">A file named like xzdrive-…backup.xzd.</span>
+        </label>
+        <Field
+          label="Encryption passphrase"
+          hint={changed ? 'The passphrase that goes with the recovery kit below.' : 'The one you had when the backup was made.'}
+          type="password"
+          autoComplete="off"
+          value={form.passphrase}
+          onChange={(e) => setForm({ ...form, passphrase: e.target.value })}
+          required
+        />
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={changed} onChange={(e) => setChanged(e.target.checked)} />
+          I changed the passphrase after this backup was made
+        </label>
+        {changed && (
+          <label className="block text-sm">
+            <span className="mb-1 block font-medium">Current recovery kit</span>
+            <textarea
+              value={form.recoveryKit}
+              onChange={(e) => setForm({ ...form, recoveryKit: e.target.value })}
+              rows={3}
+              spellCheck={false}
+              className="w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-xs"
+            />
+            <span className="mt-1 block text-xs text-muted">Paste the kit, or the whole saved kit file.</span>
+          </label>
+        )}
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={form.autoUnlock}
+            onChange={(e) => setForm({ ...form, autoUnlock: e.target.checked })}
+            className="mt-1"
+          />
+          <span>
+            Unlock encryption automatically when the server starts
+            <span className="block text-xs text-muted">Keeps a key file on the server.</span>
+          </span>
+        </label>
+        {problem && (file || form.passphrase) && <p className="text-sm text-muted">{problem}</p>}
+        <ErrorText error={restore.error} />
+        <div className="flex gap-2">
+          <Button type="button" variant="ghost" onClick={onBack}>
+            Back
+          </Button>
+          <Button type="submit" disabled={!!problem || restore.isPending} className="flex-1">
+            {restore.isPending ? 'Restoring…' : 'Restore'}
+          </Button>
+        </div>
       </form>
     </Card>
   )
@@ -135,23 +270,7 @@ export function RecoveryKitPage({ kit, onDone }: { kit: string; onDone: () => vo
   const [confirmed, setConfirmed] = useState(false)
 
   const download = () => {
-    const text = [
-      'xzdrive recovery kit',
-      `Created: ${new Date().toISOString()}`,
-      '',
-      'With your encryption passphrase, this restores access to your encrypted',
-      'files on a new server. Without both, encrypted files are lost for good.',
-      'Keep it somewhere other than the xzdrive server.',
-      '',
-      kit,
-      '',
-    ].join('\n')
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'xzdrive-recovery-kit.txt'
-    a.click()
-    URL.revokeObjectURL(url)
+    saveKitFile(kit)
     setSaved(true)
   }
 

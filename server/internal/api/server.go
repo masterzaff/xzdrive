@@ -24,6 +24,7 @@ import (
 	"golang.org/x/oauth2/google"
 
 	"xzdrive/internal/backend"
+	"xzdrive/internal/backup"
 	"xzdrive/internal/jobs"
 	"xzdrive/internal/keys"
 	"xzdrive/internal/store"
@@ -58,7 +59,10 @@ type Config struct {
 	// Argon is used for the login password hash.
 	Argon   xzcrypt.Argon2Params
 	Version string
-	Logger  *slog.Logger
+	// BackupDir is where backups kept on the server go (default: "backups"
+	// next to StagingDir).
+	BackupDir string
+	Logger    *slog.Logger
 }
 
 type Server struct {
@@ -74,8 +78,9 @@ type Server struct {
 	davLimiter *limiter
 	uploads    *uploads
 	jobs       *jobs.Runner
+	backups    *backup.Service
+	backupMu   sync.Mutex // one backup queued at a time
 	zips       zipRequests
-	linkKey    []byte
 
 	connects connects
 	thumbSem chan struct{}
@@ -121,7 +126,6 @@ func New(ctx context.Context, cfg Config, st *store.Store, km *keys.Manager, v *
 		limiter: newLimiter(10, 15*time.Minute),
 		// File managers retry a saved wrong password a lot; be roomier.
 		davLimiter: newLimiter(30, 15*time.Minute),
-		linkKey:    km.MACKey("download links"),
 
 		thumbSem:       make(chan struct{}, thumbConcurrency),
 		googleEndpoint: google.Endpoint,
@@ -148,9 +152,11 @@ func (s *Server) registerRoutes() {
 
 	pub("GET /v1/status", s.getStatus)
 	pub("POST /v1/setup", s.setup)
+	pub("POST /v1/setup/restore", s.restoreSetup)
 	pub("POST /v1/session", s.login)
 	auth("DELETE /v1/session", s.logout)
 
+	auth("GET /v1/encryption", s.getEncryption)
 	auth("POST /v1/encryption/unlock", s.unlock)
 	auth("POST /v1/encryption/lock", s.lock)
 	auth("GET /v1/encryption/recovery-kit", s.getRecoveryKit)
@@ -195,6 +201,12 @@ func (s *Server) registerRoutes() {
 	auth("POST /v1/jobs/{id}/cancel", s.cancelJob)
 	auth("POST /v1/jobs/{id}/retry", s.retryJob)
 	auth("DELETE /v1/jobs/{id}", s.deleteJob)
+
+	auth("GET /v1/settings", s.getSettings)
+	auth("PUT /v1/settings", s.putSettings)
+	auth("GET /v1/backups", s.getBackupStatus)
+	auth("POST /v1/backups/run", s.runBackup)
+	auth("POST /v1/backups/verify", s.verifyBackup)
 
 	auth("GET /v1/trash", s.listTrash)
 	auth("DELETE /v1/trash", s.emptyTrash)

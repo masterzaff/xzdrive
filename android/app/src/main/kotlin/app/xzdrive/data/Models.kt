@@ -90,3 +90,19 @@ data class Job(
 
 @Serializable
 data class ApiError(val code: String = "", val message: String = "")
+
+@Serializable
+data class UploadSession(
+    val id: String,
+    val path: String,
+    val size: Long,
+    val offset: Long,
+    val chunkMax: Long,
+    val encrypt: Boolean = false,
+    val state: String,
+    val error: String? = null,
+    val entry: Entry? = null,
+)
+
+@Serializable
+data class Policy(val encrypt: Boolean, val source: String, val from: String? = null)

@@ -41,6 +41,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.xzdrive.api
+import app.xzdrive.uploads
 import app.xzdrive.data.Api
 import app.xzdrive.data.ApiException
 import app.xzdrive.data.Entry
@@ -115,6 +116,26 @@ private fun Main(api: Api) {
             app.refreshStatus()
             delay(30_000)
         }
+    }
+    // From the upload notification.
+    LaunchedEffect(Inbox.showActivity) {
+        if (Inbox.showActivity) {
+            Inbox.showActivity = false
+            nav.navigate(Routes.ACTIVITY) {
+                popUpTo(Routes.HOME) { saveState = true }
+                launchSingleTop = true
+            }
+        }
+    }
+    // Shared files: go where a folder can be picked.
+    val sharing = Inbox.shared.isNotEmpty()
+    LaunchedEffect(sharing) {
+        if (sharing && route != Routes.HOME && route != Routes.FOLDER) nav.popBackStack(Routes.HOME, inclusive = false)
+    }
+    // Unlocked from anywhere (here or the web app): uploads waiting for it continue.
+    val ctx = LocalContext.current
+    LaunchedEffect(app.status?.locked) {
+        if (app.status?.locked == false) ctx.uploads.resumeWaiting()
     }
 
     CompositionLocalProvider(LocalApp provides app, LocalSnack provides snack, LocalUnlocked provides (app.status?.locked == false)) {

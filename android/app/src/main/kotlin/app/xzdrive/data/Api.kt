@@ -202,6 +202,59 @@ class Api(private val context: Context) {
         }
     }
 
+    /**
+     * Why a signed URL fails to load (e.g. a damaged file, or one encrypted
+     * with another key): the server's message, or null when it loads fine.
+     */
+    suspend fun probe(signedUrl: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url(signedUrl).header("Range", "bytes=0-0").build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) null else error(resp.code, resp.body.string()).message
+            }
+        }.getOrElse { it.friendly() }
+    }
+
+    // --- uploads ---
+
+    suspend fun policy(path: String): Policy = get("/v1/fs/policy", mapOf("path" to path))
+
+    suspend fun createUpload(path: String, size: Long, modTime: String?, encrypt: Boolean?): UploadSession =
+        post("/v1/uploads", buildJsonObject {
+            put("path", path)
+            put("size", size)
+            modTime?.let { put("modTime", it) }
+            encrypt?.let { put("encrypt", it) }
+        })
+
+    /** The session, or null once it expired or was cancelled. */
+    suspend fun getUpload(id: String): UploadSession? = try {
+        get("/v1/uploads/$id")
+    } catch (e: ApiException) {
+        if (e.status == 404) null else throw e
+    }
+
+    suspend fun cancelUpload(id: String) = send("DELETE", "/v1/uploads/$id")
+
+    /**
+     * Sends one chunk at offset. A 409 (the server has a different offset)
+     * isn't an error: the returned session says where to continue from.
+     */
+    suspend fun appendUpload(id: String, offset: Long, buf: ByteArray, n: Int): UploadSession = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(url("/v1/uploads/$id"))
+            .header("Upload-Offset", offset.toString())
+            .patch(buf.toRequestBody("application/offset+octet-stream".toMediaType(), 0, n))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val text = resp.body.string()
+            if (resp.isSuccessful || resp.code == 409) return@withContext json.decodeFromString<UploadSession>(text)
+            val err = error(resp.code, text)
+            if (err.unauthorized) forget()
+            throw err
+        }
+    }
+
     // --- plumbing ---
 
     private fun url(path: String): HttpUrl {

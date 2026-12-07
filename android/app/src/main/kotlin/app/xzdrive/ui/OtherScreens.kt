@@ -12,6 +12,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import app.xzdrive.uploads
+import app.xzdrive.data.Upload
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -184,15 +190,36 @@ fun ActivityScreen() {
         }
     }
 
+    val ctx = LocalContext.current
+    val ups by ctx.uploads.all.collectAsState()
+    val phone = ups.sortedWith(compareBy<Upload> { !it.active }.thenByDescending { it.at })
+    var menu by remember { mutableStateOf(false) }
+
     Column(Modifier.fillMaxSize()) {
-        XzTopBar("Activity")
+        XzTopBar("Activity") {
+            if (phone.any { it.finished || it.state == Upload.State.Waiting }) {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Clear finished uploads") }, onClick = { menu = false; ctx.uploads.clearFinished() })
+                }
+            }
+        }
         val js = jobs
         when {
-            js == null && error != null -> ErrorBox(error!!) { scope.launch { load() } }
-            js == null -> Loading()
-            js.isEmpty() -> ErrorBox("Nothing running. Copies, moves, encryption and backups show up here.")
+            phone.isEmpty() && js == null && error != null -> ErrorBox(error!!) { scope.launch { load() } }
+            phone.isEmpty() && js == null -> Loading()
+            phone.isEmpty() && js.isNullOrEmpty() -> ErrorBox("Nothing running. Uploads, copies, moves, encryption and backups show up here.")
             else -> LazyColumn(Modifier.fillMaxSize()) {
-                items(js, key = { it.id }) { j ->
+                if (phone.isNotEmpty()) {
+                    item { SectionLabel("On this phone") }
+                    items(phone, key = { "u:" + it.id }) { UploadRow(it) }
+                    item { SectionLabel("On the server") }
+                }
+                if (js == null) item { if (error != null) ErrorBox(error!!) { scope.launch { load() } } else Loading() }
+                else if (js.isEmpty()) item {
+                    Text("Nothing running.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                else items(js, key = { it.id }) { j ->
                     val (title, icon) = describe(j)
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

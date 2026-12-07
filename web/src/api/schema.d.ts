@@ -207,6 +207,12 @@ export interface paths {
         delete: operations["deleteMount"];
         options?: never;
         head?: never;
+        /**
+         * @description Renaming changes the first part of every path on the drive. Favorites,
+         *     recent files, folder policies, trash and the search index follow;
+         *     backup destinations on it are updated. Refused (409) while uploads to
+         *     the drive or jobs on its paths are still running.
+         */
         patch: operations["updateMount"];
         trace?: never;
     };
@@ -1486,6 +1492,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description New name: letters, digits, '.', '_' and '-', at most 64. */
+                    name?: string;
                     encryptDefault?: boolean;
                 };
             };
@@ -1500,7 +1508,9 @@ export interface operations {
                     "application/json": components["schemas"]["Mount"];
                 };
             };
+            400: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     getGoogleClient: {

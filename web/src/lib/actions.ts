@@ -72,6 +72,14 @@ export function useDeleteMount() {
   )
 }
 
+export function useRenameMount() {
+  return useAction(
+    async (v: { name: string; to: string }) =>
+      unwrap(await api.PATCH('/v1/mounts/{name}', { params: { path: { name: v.name } }, body: { name: v.to } })),
+    (v) => `Renamed “${v.name}” to “${v.to}”`,
+  )
+}
+
 export function useMountEncryptDefault() {
   return useAction(
     async (v: { name: string; encryptDefault: boolean }) =>

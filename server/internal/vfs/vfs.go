@@ -32,6 +32,7 @@ var (
 	ErrIsRoot       = errors.New("vfs: operation not allowed on a mount root")
 	ErrCrossMount   = errors.New("vfs: moving between mounts is not supported yet")
 	ErrMountExists  = errors.New("vfs: a mount with that name already exists")
+	ErrMountBusy    = errors.New("vfs: the drive is in use")
 	ErrBadMountName = errors.New("vfs: mount names may use letters, digits, '.', '_' and '-' (max 64)")
 	ErrSizeMismatch = errors.New("vfs: upload size does not match the declared size")
 )
@@ -282,6 +283,92 @@ func (v *VFS) DeleteMount(ctx context.Context, name string) error {
 	delete(v.mounts, name)
 	v.closeBackend(m)
 	return nil
+}
+
+// RenameMount gives a mount a new name, which is also the first part of
+// every path in it. What the server keeps per mount (favorites, recent files,
+// folder policies, trash, the search index) is tied to the mount's ID and
+// moves along; the connection is reopened under the new name and its caches
+// start fresh. Callers make sure nothing is using the old paths.
+func (v *VFS) RenameMount(ctx context.Context, from, to string) (*Mount, error) {
+	if from == to {
+		return v.mountNamed(from)
+	}
+	if err := v.CheckMountName(to); err != nil {
+		return nil, err
+	}
+	old, err := v.mountNamed(from)
+	if err != nil {
+		return nil, err
+	}
+	var sm *store.Mount
+	sms, err := v.st.ListMounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range sms {
+		if sms[i].ID == old.ID {
+			sm = &sms[i]
+		}
+	}
+	if sm == nil {
+		return nil, fmt.Errorf("%w: mount %q", ErrNotFound, from)
+	}
+	// Connect under the new name first; a drive that can't connect keeps its error, as at start-up.
+	nm := &Mount{ID: sm.ID, Name: to, Type: sm.Type, Root: sm.Root, EncryptDefault: sm.EncryptDefault}
+	raw, err := v.keys.OpenSecret(sm.Config, configAAD(sm.ID))
+	var sc sealedConfig
+	if err == nil {
+		err = json.Unmarshal(raw, &sc)
+	}
+	var b backend.Backend
+	if err == nil {
+		b, err = v.newBackend(ctx, to, sm.Type, sm.Root, sc.Options)
+	}
+	nm.Err = err
+
+	v.mu.Lock()
+	if v.mounts[from] != old {
+		v.mu.Unlock()
+		return nil, fmt.Errorf("%w: the drive changed meanwhile, try again", ErrMountBusy)
+	}
+	if _, taken := v.mounts[to]; taken {
+		v.mu.Unlock()
+		return nil, ErrMountExists
+	}
+	sm.Name = to
+	if err := v.st.UpdateMount(ctx, sm); err != nil {
+		v.mu.Unlock()
+		if b != nil {
+			if c, ok := b.(io.Closer); ok {
+				_ = c.Close()
+			}
+		}
+		return nil, err
+	}
+	if b != nil {
+		nm.B = v.wrap(nm, b)
+	}
+	delete(v.mounts, from)
+	v.mounts[to] = nm
+	v.mu.Unlock()
+	if old.B != nil {
+		v.closeBackend(old) // also drops the old name's cached contents
+	}
+	if v.content != nil {
+		v.content.Drop(to, "") // left by an earlier mount of the new name
+	}
+	return nm, nil
+}
+
+func (v *VFS) mountNamed(name string) (*Mount, error) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	m, ok := v.mounts[name]
+	if !ok {
+		return nil, fmt.Errorf("%w: mount %q", ErrNotFound, name)
+	}
+	return m, nil
 }
 
 // SetMountEncryptDefault changes the mount-wide default for new uploads.

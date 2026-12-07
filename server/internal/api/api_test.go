@@ -1522,3 +1522,88 @@ func TestBackups(t *testing.T) {
 	e3.expect(e3.do("DELETE", "/v1/session", nil, nil), 204)
 	e3.expect(e3.do("POST", "/v1/session", map[string]string{"password": testPassword}, nil), 204)
 }
+
+func TestRenameMount(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	e.expect(e.do("POST", "/v1/fs/mkdir", map[string]string{"path": "/disk/docs"}, nil), 204)
+	e.expect(e.do("PUT", "/v1/fs/policy", map[string]any{"path": "/disk/docs", "encrypt": true}, nil), 204)
+	e.upload("/disk/docs/a.txt", []byte("hello"), nil)
+	e.upload("/disk/old.txt", []byte("bye"), nil)
+	e.expect(e.do("POST", "/v1/favorites", map[string]string{"path": "/disk/docs"}, nil), 200)
+	e.expect(e.do("POST", "/v1/fs/delete", map[string]string{"path": "/disk/old.txt"}, nil), 200)
+	type settings struct {
+		Backup backup.Settings `json:"backup"`
+		Jobs   JobSettings     `json:"jobs"`
+	}
+	var set settings
+	e.expect(e.do("GET", "/v1/settings", nil, &set), 200)
+	set.Backup.Drives = []string{"/disk/backups"}
+	e.expect(e.do("PUT", "/v1/settings", set, nil), 200)
+
+	// Bad or taken names.
+	e.expect(e.do("PATCH", "/v1/mounts/disk", map[string]any{"name": "bad/name"}, nil), 400)
+	e.expect(e.do("POST", "/v1/mounts", map[string]any{"name": "other", "type": "local", "root": t.TempDir()}, nil), 201)
+	e.expect(e.do("PATCH", "/v1/mounts/disk", map[string]any{"name": "other"}, nil), 409)
+	e.expect(e.do("PATCH", "/v1/mounts/nope", map[string]any{"name": "x"}, nil), 404)
+
+	// Not while an upload to it is unfinished.
+	var up sessionResp
+	e.expect(e.do("POST", "/v1/uploads", map[string]any{"path": "/disk/big.bin", "size": 10}, &up), 201)
+	e.expect(e.do("PATCH", "/v1/mounts/disk", map[string]any{"name": "box"}, nil), 409)
+	e.expect(e.do("DELETE", "/v1/uploads/"+up.ID, nil, nil), 204)
+
+	var m mountJSON
+	e.expect(e.do("PATCH", "/v1/mounts/disk", map[string]any{"name": "box"}, &m), 200)
+	if m.Name != "box" || !m.Available {
+		t.Fatalf("renamed = %+v", m)
+	}
+	e.expect(e.do("GET", "/v1/fs/list?path=/disk", nil, nil), 404)
+	var list struct{ Entries []vfs.Entry }
+	e.expect(e.do("GET", "/v1/fs/list?path=/box/docs", nil, &list), 200)
+	if len(list.Entries) != 1 || list.Entries[0].Path != "/box/docs/a.txt" || !list.Entries[0].Encrypted {
+		t.Fatalf("list = %+v", list)
+	}
+	var pol map[string]any
+	e.expect(e.do("GET", "/v1/fs/policy?path=/box/docs", nil, &pol), 200)
+	if pol["encrypt"] != true || pol["source"] != "folder" || pol["from"] != "/box/docs" {
+		t.Fatalf("policy = %v", pol)
+	}
+	var favs []vfs.Favorite
+	e.expect(e.do("GET", "/v1/favorites", nil, &favs), 200)
+	if len(favs) != 1 || favs[0].Path != "/box/docs" {
+		t.Fatalf("favorites = %+v", favs)
+	}
+	var trash []vfs.TrashItem
+	e.expect(e.do("GET", "/v1/trash", nil, &trash), 200)
+	if len(trash) != 1 || trash[0].Path != "/box/old.txt" {
+		t.Fatalf("trash = %+v", trash)
+	}
+	e.expect(e.do("GET", "/v1/settings", nil, &set), 200)
+	if !slices.Equal(set.Backup.Drives, []string{"/box/backups"}) {
+		t.Fatalf("backup destinations = %v", set.Backup.Drives)
+	}
+	var data []byte
+	if data, _ = os.ReadFile(filepath.Join(e.dataDir, "old.txt")); data != nil {
+		t.Fatal("old.txt should be in the trash, not back")
+	}
+	// Same name again is a no-op.
+	e.expect(e.do("PATCH", "/v1/mounts/box", map[string]any{"name": "box"}, nil), 200)
+}
+
+func TestMentionsMount(t *testing.T) {
+	for _, c := range []struct {
+		params string
+		want   bool
+	}{
+		{`{"items":["/disk/a"],"dest":"/x"}`, true},
+		{`{"path":"/disk"}`, true},
+		{`{"path":"/diskette/a"}`, false},
+		{`{"path":"/other/disk/a"}`, false},
+	} {
+		if got := mentionsMount(c.params, "disk"); got != c.want {
+			t.Errorf("%s: got %v", c.params, got)
+		}
+	}
+}

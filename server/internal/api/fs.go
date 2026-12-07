@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -79,13 +80,21 @@ func (s *Server) createMount(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) updateMount(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		EncryptDefault *bool `json:"encryptDefault"`
+		Name           *string `json:"name"`
+		EncryptDefault *bool   `json:"encryptDefault"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	name := r.PathValue("name")
+	if req.Name != nil && *req.Name != name {
+		if err := s.renameMount(r.Context(), name, *req.Name); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		name = *req.Name
+	}
 	if req.EncryptDefault != nil {
 		if err := s.vfs.SetMountEncryptDefault(r.Context(), name, *req.EncryptDefault); err != nil {
 			s.fail(w, r, err)
@@ -549,4 +558,55 @@ func parseRange(hdr string, size int64) (off, n int64, partial, ok bool) {
 		end = min(e, size-1)
 	}
 	return start, end - start + 1, true, true
+}
+
+// renameMount renames a drive once nothing is working on its paths: jobs
+// and uploads remember full paths, which would point nowhere afterwards.
+// Backup destinations on the drive follow the new name.
+func (s *Server) renameMount(ctx context.Context, from, to string) error {
+	if err := s.vfs.CheckMountName(to); err != nil {
+		return err
+	}
+	if _, err := s.findMount(from); err != nil {
+		return err
+	}
+	if s.uploads != nil && s.uploads.activeUnder("/"+from) {
+		return fmt.Errorf("%w: uploads to %s are still running; rename it once they finish", vfs.ErrMountBusy, from)
+	}
+	js, err := s.st.ListJobs(ctx, 0)
+	if err != nil {
+		return err
+	}
+	for _, j := range js {
+		if (j.State == "queued" || j.State == "running") && mentionsMount(j.Params, from) {
+			return fmt.Errorf("%w: a job in Activity is still working on %s; rename it once it finishes or is canceled", vfs.ErrMountBusy, from)
+		}
+	}
+	if _, err := s.vfs.RenameMount(ctx, from, to); err != nil {
+		return err
+	}
+	if s.backups != nil {
+		set, err := s.backups.Settings(ctx)
+		if err == nil {
+			changed := false
+			for i, d := range set.Drives {
+				if d == "/"+from || strings.HasPrefix(d, "/"+from+"/") {
+					set.Drives[i] = "/" + to + strings.TrimPrefix(d, "/"+from)
+					changed = true
+				}
+			}
+			if changed {
+				_, err = s.backups.SetSettings(ctx, set)
+			}
+		}
+		if err != nil {
+			s.log.Warn("rename: backup destinations not updated", "from", from, "to", to, "err", err)
+		}
+	}
+	return nil
+}
+
+// mentionsMount reports whether a job's JSON parameters hold a path on the mount.
+func mentionsMount(params, name string) bool {
+	return strings.Contains(params, `"/`+name+`"`) || strings.Contains(params, `"/`+name+`/`)
 }

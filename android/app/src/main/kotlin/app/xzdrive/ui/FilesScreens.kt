@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
@@ -145,7 +146,10 @@ private fun mountMeta(m: Mount): String {
 @Composable
 fun HomeScreen(nav: NavHostController) {
     val app = LocalApp.current
+    val snack = LocalSnack.current
     var mounts by remember { mutableStateOf<List<Mount>?>(null) }
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -205,12 +209,35 @@ fun HomeScreen(nav: NavHostController) {
                                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            Box {
+                                IconButton(onClick = { menuFor = m.name }) { Icon(Icons.Outlined.MoreVert, "More") }
+                                DropdownMenu(expanded = menuFor == m.name, onDismissRequest = { menuFor = null }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Rename drive") },
+                                        leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                        onClick = { menuFor = null; renaming = m.name },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
         ShareBar(null, null)
+    }
+
+    renaming?.let { old ->
+        NameDialog("Rename drive", old, "Rename", onDismiss = { renaming = null }) { to ->
+            app.guard { app.api.renameMount(old, to) }
+                .onSuccess {
+                    renaming = null
+                    ListCache.map.clear() // every path on it changed
+                    load()
+                    snack.showSnackbar("Renamed to $to")
+                }
+                .onFailure { snack.showSnackbar(it.friendly()) }
+        }
     }
 }
 

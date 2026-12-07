@@ -137,6 +137,7 @@ class Api(private val context: Context) {
 
     suspend fun addFavorite(path: String) = send("POST", "/v1/favorites", buildJsonObject { put("path", path) })
     suspend fun removeFavorite(path: String) = send("DELETE", "/v1/favorites", query = mapOf("path" to path))
+    suspend fun renameMount(name: String, to: String) = send("PATCH", "/v1/mounts/$name", buildJsonObject { put("name", to) })
     suspend fun mkdir(path: String) = send("POST", "/v1/fs/mkdir", buildJsonObject { put("path", path) })
     suspend fun move(from: String, to: String) = send("POST", "/v1/fs/move", buildJsonObject {
         put("from", from)

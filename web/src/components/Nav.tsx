@@ -1,5 +1,5 @@
 import { useNavigate, useLocation } from '@tanstack/react-router'
-import { Check, ChevronsUpDown, Cloud, FileUp, FolderPlus, FolderUp, HardDrive, Layers, Plus, Server, ShieldCheck, Unplug } from 'lucide-react'
+import { Check, ChevronsUpDown, Cloud, FileUp, FolderPlus, FolderUp, HardDrive, Layers, Pencil, Plus, Server, ShieldCheck, Unplug } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useRef } from 'react'
 import { useMountEncryptDefault } from '../lib/actions'
@@ -73,6 +73,10 @@ export function DriveSwitcher() {
                   <Check className="size-4" aria-hidden />
                 </DropdownMenu.ItemIndicator>
               </DropdownMenu.CheckboxItem>
+              <DropdownMenu.Item className={menuItemCls} onSelect={() => open({ kind: 'renameDrive', mount: active })}>
+                <Pencil className="size-4 text-muted" aria-hidden />
+                Rename drive
+              </DropdownMenu.Item>
               <DropdownMenu.Item className={`${menuItemCls} text-danger`} onSelect={() => open({ kind: 'detach', mount: active })}>
                 <Unplug className="size-4" aria-hidden />
                 Detach drive

@@ -371,6 +371,22 @@ func (r *Rclone) Mkdir(ctx context.Context, dir string) error {
 	return mapErr(r.f.Mkdir(ctx, clean(dir)))
 }
 
+var _ Abouter = (*Rclone)(nil)
+
+// About reports the provider's space: the account quota for Drive, the
+// file system for a local folder. ErrUnsupported when it can't tell.
+func (r *Rclone) About(ctx context.Context) (Usage, error) {
+	about := r.f.Features().About
+	if about == nil {
+		return Usage{}, errors.ErrUnsupported
+	}
+	u, err := about(ctx)
+	if err != nil {
+		return Usage{}, mapErr(err)
+	}
+	return Usage{Total: u.Total, Used: u.Used, Free: u.Free}, nil
+}
+
 var _ Watcher = (*Rclone)(nil)
 
 // Watch relays the provider's change notifications (Drive's change feed).

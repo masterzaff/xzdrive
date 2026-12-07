@@ -115,6 +115,7 @@ fun rememberUploader(dir: String, onQueued: () -> Unit = {}): Uploader {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<Triple<List<Picked>, Set<String>, Boolean?>?>(null) }
+    var full by remember { mutableStateOf<Pair<Triple<String, Long, Long>, () -> Unit>?>(null) }
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     fun queue(picked: List<Picked>, taken: Set<String>, how: Clash, encrypt: Boolean?) {
@@ -158,8 +159,13 @@ fun rememberUploader(dir: String, onQueued: () -> Unit = {}): Uploader {
                 if (picked.size < uris.size) snack.showSnackbar("${uris.size - picked.size} couldn't be read")
                 val taken = app.guard { app.api.list(dir).entries.map { it.name }.toSet() }
                     .getOrElse { snack.showSnackbar(it.friendly()); busy = false; return@launch }
+                // Warn when the drive reports less free space than this needs (it may still be wrong: quotas count differently).
+                val drive = dir.trim('/').substringBefore('/')
+                val free = runCatching { app.api.mounts().firstOrNull { it.name == drive }?.usage?.free }.getOrNull()
+                val need = picked.sumOf { it.size.coerceAtLeast(0) }
                 busy = false
-                if (picked.any { it.name in taken }) ask = Triple(picked, taken, encrypt) else queue(picked, taken, Clash.Replace, encrypt)
+                val go = { if (picked.any { it.name in taken }) ask = Triple(picked, taken, encrypt) else queue(picked, taken, Clash.Replace, encrypt) }
+                if (free != null && need > free) full = Triple(drive, need, free) to go else go()
             }
         }
     }
@@ -170,6 +176,16 @@ fun rememberUploader(dir: String, onQueued: () -> Unit = {}): Uploader {
             title = { Text("Preparing…") },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
             confirmButton = {},
+        )
+    }
+    full?.let { (info, go) ->
+        val (drive, need, free) = info
+        AlertDialog(
+            onDismissRequest = { full = null },
+            title = { Text("Not enough space on $drive") },
+            text = { Text("This needs ${formatSize(need)}, and $drive has ${formatSize(free)} free. The upload will likely fail.") },
+            confirmButton = { TextButton(onClick = { full = null; go() }) { Text("Upload anyway") } },
+            dismissButton = { TextButton(onClick = { full = null }) { Text("Cancel") } },
         )
     }
     ask?.let { (picked, taken, encrypt) ->

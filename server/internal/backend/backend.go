@@ -56,3 +56,16 @@ type Backend interface {
 	// Mkdir creates dir and its parents. It is not an error if it exists.
 	Mkdir(ctx context.Context, dir string) error
 }
+
+// Usage is a drive's space in bytes; a field is nil when the provider
+// doesn't say (e.g. Total for an unlimited account).
+type Usage struct {
+	Total *int64
+	Used  *int64
+	Free  *int64
+}
+
+// Abouter is implemented by backends that can report their space.
+type Abouter interface {
+	About(ctx context.Context) (Usage, error)
+}

@@ -39,3 +39,20 @@ export function currentDir(pathname: string): string {
   const rest = pathname.replace(/^\/files\/?/, '')
   return '/' + rest.split('/').filter(Boolean).map(decodeURIComponent).join('/')
 }
+
+export type DriveUsage = { total?: number; used?: number; free?: number }
+
+/** "12.3 GB free of 15 GB", "12.3 GB free", "3 GB used", or null when unknown. */
+export function usageText(u?: DriveUsage): string | null {
+  if (!u) return null
+  if (u.free != null && u.total != null) return `${formatSize(u.free)} free of ${formatSize(u.total)}`
+  if (u.free != null) return `${formatSize(u.free)} free`
+  if (u.used != null) return `${formatSize(u.used)} used`
+  return null
+}
+
+/** How full a drive is, 0–1, when its total is known. */
+export function usageFraction(u?: DriveUsage): number | null {
+  if (!u?.total || u.free == null) return null
+  return Math.min(1, Math.max(0, (u.total - u.free) / u.total))
+}

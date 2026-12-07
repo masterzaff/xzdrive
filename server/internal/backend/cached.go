@@ -147,6 +147,14 @@ func (c *Cached) Discard() {
 // Unwrap returns the wrapped backend.
 func (c *Cached) Unwrap() Backend { return c.b }
 
+// About passes through to the wrapped backend (the API caches it).
+func (c *Cached) About(ctx context.Context) (Usage, error) {
+	if a, ok := c.b.(Abouter); ok {
+		return a.About(ctx)
+	}
+	return Usage{}, errors.ErrUnsupported
+}
+
 func parentDir(p string) string {
 	if d := path.Dir(p); d != "." {
 		return d

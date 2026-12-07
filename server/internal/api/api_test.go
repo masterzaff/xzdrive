@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"golang.org/x/oauth2"
 	"gopkg.in/yaml.v3"
 
+	"xzdrive/internal/backend"
 	"xzdrive/internal/backup"
 	"xzdrive/internal/jobs"
 	"xzdrive/internal/keys"
@@ -1605,5 +1607,58 @@ func TestMentionsMount(t *testing.T) {
 		if got := mentionsMount(c.params, "disk"); got != c.want {
 			t.Errorf("%s: got %v", c.params, got)
 		}
+	}
+}
+
+func TestMountUsage(t *testing.T) {
+	e := newEnv(t)
+	e.setUp()
+	e.mount("disk", false)
+	var ms []mountJSON
+	e.expect(e.do("GET", "/v1/mounts", nil, &ms), 200)
+	if len(ms) != 1 || ms[0].Usage == nil || ms[0].Usage.Free == nil || ms[0].Usage.Total == nil {
+		t.Fatalf("mounts = %+v, want a local drive with total and free space", ms)
+	}
+	if *ms[0].Usage.Free <= 0 || *ms[0].Usage.Free > *ms[0].Usage.Total {
+		t.Fatalf("usage = total %d, free %d", *ms[0].Usage.Total, *ms[0].Usage.Free)
+	}
+}
+
+// slowAbout answers About only when told to.
+type slowAbout struct {
+	backend.Backend
+	calls   atomic.Int32
+	release chan struct{}
+}
+
+func (s *slowAbout) About(ctx context.Context) (backend.Usage, error) {
+	s.calls.Add(1)
+	<-s.release
+	n := int64(42)
+	return backend.Usage{Free: &n}, nil
+}
+
+func TestUsageCacheSlowProvider(t *testing.T) {
+	b := &slowAbout{release: make(chan struct{})}
+	m := &vfs.Mount{ID: 7, Name: "slow", B: b}
+	var c usageCache
+	// The provider hasn't answered: no value yet, and listing doesn't wait long.
+	start := time.Now()
+	if u := c.get(context.Background(), m, 50*time.Millisecond); u != nil {
+		t.Fatalf("got %+v before the provider answered", u)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("waited for a slow provider")
+	}
+	// A second listing meanwhile doesn't ask again.
+	c.get(context.Background(), m, 10*time.Millisecond)
+	close(b.release)
+	if u := c.get(context.Background(), m, time.Second); u == nil || u.Free == nil || *u.Free != 42 {
+		t.Fatalf("got %+v, want free 42", u)
+	}
+	// Fresh: answered from the cache.
+	c.get(context.Background(), m, time.Second)
+	if n := b.calls.Load(); n != 1 {
+		t.Fatalf("About called %d times, want 1", n)
 	}
 }

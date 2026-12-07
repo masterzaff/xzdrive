@@ -6,7 +6,7 @@ import { useMountEncryptDefault } from '../lib/actions'
 import { useOpenDialog } from '../lib/dialogs'
 import { fromDirectoryInput } from '../lib/folderdrop'
 import { asPicked, useUploadFiles } from '../lib/transfer'
-import { currentDir } from '../lib/format'
+import { currentDir, usageFraction, usageText, type DriveUsage } from '../lib/format'
 import { useMounts } from '../lib/hooks'
 import { menuContentCls, menuItemCls, menuLabelCls, menuSepCls } from '../lib/styles'
 
@@ -51,6 +51,7 @@ export function DriveSwitcher() {
               <MountIcon type={m.type} className="size-4 text-muted" />
               <span className="flex-1 truncate">{m.name}</span>
               {!m.available && <span className="text-xs text-danger">offline</span>}
+              {m.available && m.usage?.free != null && <span className="shrink-0 text-xs text-muted">{formatFree(m.usage)}</span>}
               {m.name === activeName && <Check className="size-4" aria-hidden />}
             </DropdownMenu.Item>
           ))}
@@ -62,6 +63,7 @@ export function DriveSwitcher() {
             <>
               <DropdownMenu.Separator className={menuSepCls} />
               <DropdownMenu.Label className={menuLabelCls}>{active.name} settings</DropdownMenu.Label>
+              <UsageBar usage={active.usage} />
               <DropdownMenu.CheckboxItem
                 className={menuItemCls}
                 checked={active.encryptDefault}
@@ -86,6 +88,35 @@ export function DriveSwitcher() {
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+  )
+}
+
+/** "12 GB" free, short, for the drive list. */
+function formatFree(u: DriveUsage) {
+  return (usageText({ free: u.free }) ?? '').replace(' free', '') + ' free'
+}
+
+/** The drive's space as a thin bar and a line of text; nothing when unknown. */
+export function UsageBar({ usage }: { usage?: DriveUsage }) {
+  const text = usageText(usage)
+  if (!text) return null
+  const f = usageFraction(usage)
+  return (
+    <div className="px-2 pb-2 pt-0.5">
+      {f != null && (
+        <div
+          className="mb-1 h-1.5 overflow-hidden rounded-full bg-hover"
+          role="meter"
+          aria-label="Space used"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(f * 100)}
+        >
+          <div className={`h-full rounded-full ${f > 0.95 ? 'bg-danger' : 'bg-accent'}`} style={{ width: `${f * 100}%` }} />
+        </div>
+      )}
+      <p className="text-xs text-muted">{text}</p>
+    </div>
   )
 }
 

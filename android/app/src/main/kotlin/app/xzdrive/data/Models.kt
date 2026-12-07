@@ -25,7 +25,15 @@ data class Mount(
     val encryptDefault: Boolean = false,
     val available: Boolean = true,
     val error: String? = null,
+    /** The drive's space, when the provider reports it. */
+    val usage: Usage? = null,
 )
+
+@Serializable
+data class Usage(val total: Long? = null, val used: Long? = null, val free: Long? = null) {
+    /** How full, 0–1, when the total is known. */
+    val fraction: Float? get() = if (total != null && total > 0 && free != null) ((total - free).toFloat() / total).coerceIn(0f, 1f) else null
+}
 
 @Serializable
 data class Entry(

@@ -65,6 +65,10 @@ func NewRclone(ctx context.Context, name, typ, root string, config map[string]st
 	if err != nil {
 		return nil, err
 	}
+	// The Fs outlives ctx (often a request's): rclone keeps the context
+	// for later OAuth token refreshes, so a cancelled one breaks the mount
+	// about an hour on ("couldn't fetch token: ... context canceled").
+	ctx = context.WithoutCancel(ctx)
 	m := withDefaults(info, config)
 	for _, opt := range info.Options {
 		if v, ok := m[opt.Name]; ok && opt.IsPassword && v != "" {

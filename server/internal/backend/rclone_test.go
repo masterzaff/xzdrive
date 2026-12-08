@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -344,5 +346,42 @@ func TestWatchFlushesMovedFolders(t *testing.T) {
 	}
 	if want := "new keep/a.txt old keep trashed trashed"; strings.Join(got, " ") != want {
 		t.Fatalf("notified %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
+// A mount must keep refreshing its OAuth token after the context it was
+// created with (usually a request's) is cancelled.
+func TestTokenRefreshOutlivesCreateContext(t *testing.T) {
+	var refreshes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshes.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	b, err := NewRclone(ctx, "test-drive", "drive", "", map[string]string{
+		"client_id":      "id",
+		"client_secret":  "secret",
+		"token_url":      srv.URL,
+		"root_folder_id": "root-id", // skips the root lookup on create
+		"token":          `{"access_token":"a","token_type":"Bearer","refresh_token":"r","expiry":"2000-01-01T00:00:00Z"}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+
+	_, err = b.List(context.Background(), "")
+	if err == nil {
+		t.Fatal("List succeeded against a token endpoint that refuses")
+	}
+	if errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("token refresh used the cancelled create context: %v", err)
+	}
+	if refreshes.Load() == 0 {
+		t.Fatalf("token endpoint never called: %v", err)
 	}
 }
